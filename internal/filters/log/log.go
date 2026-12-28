@@ -12,75 +12,77 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Package log contains the filter that writes a log entry.
 package log
 
 import (
-	"bytes"
 	"context"
-	"fmt"
-	"io"
-	"log"
+	"log/slog"
 	"net/http"
 
-	"github.com/vedadiyan/exql"
-	"github.com/vedadiyan/exql/lang"
-	_http "github.com/vedadiyan/exql/lib/http"
 	"github.com/vedadiyan/kontrol/internal/pipeline"
+	"github.com/vedadiyan/kontrol/internal/rule"
 )
 
-type LogFilter struct {
-	pipeline.FilterWrapper
-	expr lang.ExprNode
+type (
+	// options holds the settings.
+	options struct {
+		level  slog.Level
+		logger *slog.Logger
+	}
+
+	// Option configures a LogFilter.
+	Option func(*options)
+
+	// LogFilter writes a log entry. It never fails.
+	LogFilter struct {
+		pipeline.FilterWrapper
+		pipeline.ChainerWrapper
+		message *rule.Template
+		options options
+	}
+)
+
+// WithLevel sets the level of the entry. The default is info.
+func WithLevel(level slog.Level) Option {
+	return func(o *options) {
+		o.level = level
+	}
 }
 
-func New(id string, query string, opts ...pipeline.FilterOption) *LogFilter {
+// WithLogger sets the logger. The default is the one of the slog package.
+func WithLogger(logger *slog.Logger) Option {
+	return func(o *options) {
+		o.logger = logger
+	}
+}
+
+// New returns a filter that logs a message.
+func New(id string, message *rule.Template, opts ...Option) *LogFilter {
 	filter := new(LogFilter)
 	filter.FilterId = id
-	expr, err := exql.Parse(query)
-	if err != nil {
-		panic(err)
-	}
-	filter.expr = expr
+	filter.message = message
 	filter.Handler(filter.do)
+	filter.ChainerWrapper.Filter = filter
+	filter.options.logger = slog.Default()
 
 	for _, opt := range opts {
-		opt(&filter.FilterOptions)
+		opt(&filter.options)
 	}
 
 	return filter
 }
 
+// do writes the entry.
 func (f *LogFilter) do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
-	result, err := f.expr.Evaluate(createContext(ctx, responseNode, request))
-	switch err {
-	case nil:
-		{
-			log.Println(result)
-		}
-	default:
-		{
-			log.Println(err)
+	if f.options.logger.Enabled(ctx, f.options.level) {
+		attributes := []any{"filter", f.Id(), "route", pipeline.StateFrom(ctx).Route}
+		message, err := f.message.Execute(ctx, responseNode, request)
+		if err != nil {
+			f.options.logger.ErrorContext(ctx, "log message failed", append(attributes, "error", err)...)
+		} else {
+			f.options.logger.Log(ctx, f.options.level, message, attributes...)
 		}
 	}
-
 	return f.HandleNext(ctx, responseNode, request)
-}
-
-func createContext(ctx context.Context, response pipeline.ResponseNode, request *http.Request) lang.Context {
-	_ctx := exql.NewDefaultContext(exql.WithBuiltInLibrary(), exql.WithFunctions(
-		map[string]lang.Function{
-			"contextKey": func(args []lang.Value) (lang.Value, error) {
-				return lang.StringValue(fmt.Sprintf("%v", ctx.Value(pipeline.ContextKey(fmt.Sprintf("%v", args[0]))))), nil
-			},
-		},
-	))
-	currentResponse := response.Current()
-	res := new(http.Response)
-	res.Body = io.NopCloser(bytes.NewBuffer(currentResponse.Body))
-	res.StatusCode = currentResponse.StatusCode
-	res.Header = currentResponse.Header
-	res.Trailer = currentResponse.Trailer
-	_ctx.SetVariable("request", _http.New(request))
-	_ctx.SetVariable("response", _http.New(res))
-	return _ctx
 }

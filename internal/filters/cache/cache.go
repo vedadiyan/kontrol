@@ -12,51 +12,80 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Package cache contains the filters that read responses from a cache and store them.
 package cache
 
 import (
-	"bytes"
 	"context"
-	"fmt"
-	"io"
+	"errors"
 	"net/http"
+	"strings"
 	"time"
 
-	"github.com/vedadiyan/exql"
-	"github.com/vedadiyan/exql/lang"
-	_http "github.com/vedadiyan/exql/lib/http"
+	"github.com/vedadiyan/kontrol/internal/filters/service"
 	"github.com/vedadiyan/kontrol/internal/pipeline"
+	"github.com/vedadiyan/kontrol/internal/protobuf"
+	"github.com/vedadiyan/kontrol/internal/rule"
 )
 
-type CacheType int
+type (
+	// CacheType selects what a CacheFilter does.
+	CacheType int
 
-type Cache interface {
-	Get(key string) (*pipeline.Response, error)
-	Set(key string, value *pipeline.Response, ttl time.Duration) error
-}
+	// Cache stores responses. It must be safe for concurrent use.
+	Cache interface {
+		// Get returns a response, or ErrNotFound. The caller must not change its body.
+		Get(key string) (*pipeline.Response, error)
+		// Set stores a response for the given time.
+		Set(key string, value *pipeline.Response, ttl time.Duration) error
+	}
 
-type GetCacheFilter struct {
-	pipeline.FilterWrapper
-	expr  lang.ExprNode
-	cache Cache
-	ttl   time.Duration
-}
+	// Option configures a CacheFilter.
+	Option func(*options)
+
+	// options holds the settings.
+	options struct {
+		ttl time.Duration
+	}
+
+	// CacheFilter reads or stores a response. CACHE_GET fails if there is none.
+	CacheFilter struct {
+		pipeline.FilterWrapper
+		pipeline.ChainerWrapper
+		pipeline.FailerWrapper
+		key     *rule.Template
+		cache   Cache
+		options options
+	}
+)
 
 const (
+	// CACHE_GET reads a response from the cache and adds it to the chain.
 	CACHE_GET CacheType = iota
+	// CACHE_SET stores the latest response.
 	CACHE_SET
+
+	// DefaultTTL is the time for which responses are stored.
+	DefaultTTL = time.Minute
 )
 
-func New(id string, cacheType CacheType, key string, cache Cache, ttl time.Duration, opts ...pipeline.FilterOption) *GetCacheFilter {
-	filter := new(GetCacheFilter)
-	filter.FilterId = id
-	expr, err := exql.Parse(key)
-	if err != nil {
-		panic(err)
+// ErrNotFound is returned if a cache has no response for a key.
+var ErrNotFound = errors.New("not in the cache")
+
+// WithTTL sets the time for which responses are stored. The default is DefaultTTL.
+func WithTTL(ttl time.Duration) Option {
+	return func(o *options) {
+		o.ttl = ttl
 	}
-	filter.expr = expr
+}
+
+// New returns a filter that reads or stores responses under the text of key.
+func New(id string, cacheType CacheType, key *rule.Template, cache Cache, opts ...Option) *CacheFilter {
+	filter := new(CacheFilter)
+	filter.FilterId = id
+	filter.key = key
 	filter.cache = cache
-	filter.ttl = ttl
+	filter.options.ttl = DefaultTTL
 	switch cacheType {
 	case CACHE_GET:
 		{
@@ -71,53 +100,68 @@ func New(id string, cacheType CacheType, key string, cache Cache, ttl time.Durat
 			panic("unexpected cache type value")
 		}
 	}
+	filter.ChainerWrapper.Filter = filter
+	filter.FailerWrapper.Filter = filter
 
 	for _, opt := range opts {
-		opt(&filter.FilterOptions)
+		opt(&filter.options)
 	}
 
 	return filter
 }
 
-func (f *GetCacheFilter) get(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
-	result, err := f.expr.Evaluate(createContext(ctx, responseNode, request))
+// get adds a stored response to the chain.
+func (f *CacheFilter) get(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
+	key, err := f.key.Execute(ctx, responseNode, request)
 	if err != nil {
 		return f.HandleError(ctx, responseNode, request, err)
 	}
-	value, err := f.cache.Get(fmt.Sprintf("%v", result))
+	value, err := f.cache.Get(key + formatSuffix(request))
 	if err != nil {
 		return f.HandleError(ctx, responseNode, request, err)
 	}
-	return f.HandleNext(ctx, responseNode.Set(value), request)
+	return f.HandleNext(ctx, responseNode.Set(value.Clone()), request)
 }
 
-func (f *GetCacheFilter) set(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
-	result, err := f.expr.Evaluate(createContext(ctx, responseNode, request))
+// set stores the latest response. One that cannot be stored is left out.
+func (f *CacheFilter) set(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
+	current := pipeline.Answer(responseNode)
+	if !isStorable(current) {
+		return f.HandleNext(ctx, responseNode, request)
+	}
+	key, err := f.key.Execute(ctx, responseNode, request)
 	if err != nil {
 		return f.HandleError(ctx, responseNode, request, err)
 	}
-	err = f.cache.Set(fmt.Sprintf("%v", result), responseNode.Current(), f.ttl)
-	if err != nil {
+	if _, err := current.Buffer(pipeline.StateFrom(ctx).BufferLimit); err != nil {
+		if errors.Is(err, pipeline.ErrBodyTooLarge) {
+			return f.HandleNext(ctx, responseNode, request)
+		}
+		return f.HandleError(ctx, responseNode, request, err)
+	}
+	if err := f.cache.Set(key+formatSuffix(request), current.Clone(), f.options.ttl); err != nil {
 		return f.HandleError(ctx, responseNode, request, err)
 	}
 	return f.HandleNext(ctx, responseNode, request)
 }
 
-func createContext(ctx context.Context, response pipeline.ResponseNode, request *http.Request) lang.Context {
-	_ctx := exql.NewDefaultContext(exql.WithBuiltInLibrary(), exql.WithFunctions(
-		map[string]lang.Function{
-			"contextKey": func(args []lang.Value) (lang.Value, error) {
-				return lang.StringValue(fmt.Sprintf("%v", ctx.Value(pipeline.ContextKey(fmt.Sprintf("%v", args[0]))))), nil
-			},
-		},
-	))
-	currentResponse := response.Current()
-	res := new(http.Response)
-	res.Body = io.NopCloser(bytes.NewBuffer(currentResponse.Body))
-	res.StatusCode = currentResponse.StatusCode
-	res.Header = currentResponse.Header
-	res.Trailer = currentResponse.Trailer
-	_ctx.SetVariable("request", _http.New(request))
-	_ctx.SetVariable("response", _http.New(res))
-	return _ctx
+// formatSuffix separates the responses for clients that get protobuf from the ones in
+// JSON, because both can have the same key.
+func formatSuffix(request *http.Request) string {
+	if format := service.Format(request.Header); protobuf.IsProtobuf(format) {
+		return "\x00" + format
+	}
+	return ""
+}
+
+// isStorable returns whether other clients may get the response too.
+func isStorable(response *pipeline.Response) bool {
+	if response.StatusCode == 0 || response.StatusCode == http.StatusSwitchingProtocols || response.StatusCode == http.StatusPartialContent {
+		return false
+	}
+	if len(response.Header["Set-Cookie"]) != 0 {
+		return false
+	}
+	control := strings.ToLower(strings.Join(response.Header["Cache-Control"], ","))
+	return !strings.Contains(control, "no-store") && !strings.Contains(control, "private")
 }

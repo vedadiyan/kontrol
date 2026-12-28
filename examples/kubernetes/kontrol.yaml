@@ -1,0 +1,34 @@
+listen:
+  maxBodyBytes: 10485760
+  maxRequests: 1000
+shutdown:
+  # Kontrol ends after the application, so there are no new requests.
+  delay: 0s
+
+middleware:
+  - type: requestId
+  - type: secureHeaders
+  - type: rateLimit
+    requests: 100
+    per: 1s
+
+routes:
+  - name: api
+    match: /
+    flow:
+      - type: transform
+        request: {headers: {remove: [X-User]}}
+      - type: http
+        id: auth
+        url: http://auth.default.svc/check
+        timeout: 2s
+      - type: transform
+        request: {headers: {set: {X-User: "${http.header(service('auth'), 'X-User')}"}}}
+      - type: proxy
+        url: http://127.0.0.1:3000
+        onFail:
+          - type: retry
+            max: 2
+        circuitBreaker: {failures: 20, pause: 5s}
+      - type: transform
+        response: {headers: {remove: [Server]}}

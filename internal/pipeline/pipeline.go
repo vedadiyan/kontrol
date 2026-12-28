@@ -12,176 +12,169 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Package pipeline provides a flexible HTTP request/response processing framework
-// that allows chaining of filters with support for background execution, failure
-// handling, and response navigation through a doubly-linked response chain.
+// Package pipeline connects filters to a flow. Every filter decides what happens
+// next: it continues with the filter for success or with the one for failure. The
+// responses that are received on the way are kept in a chain.
 package pipeline
 
 import (
 	"context"
-	"errors"
-	"io"
 	"net/http"
-	"time"
 )
 
-type ContextKey string
+type (
+	// ContextKey is the type of the keys that this package adds to a context.
+	ContextKey string
 
-type BackgroundFilterId string
+	// Chainer is a filter that can be followed by another one.
+	Chainer interface {
+		// Next returns the filter for success, or nil.
+		Next() Filter
+	}
 
-type Response struct {
-	Body       []byte      // The response body content
-	StatusCode int         // HTTP status code (e.g., 200, 404, 500)
-	Header     http.Header // HTTP response headers
-	Trailer    http.Header // HTTP response trailers
-}
+	// Failer is a filter that can fail.
+	Failer interface {
+		// Fail returns the filter for failure, or nil.
+		Fail() Filter
+	}
 
-type Nexter interface {
-	Next() Filter
-}
+	// Filter is a step of a flow. It runs the rest of the flow itself, so its result
+	// is the result of the whole flow after it.
+	Filter interface {
+		// Do handles a request. An error means that something failed and no filter was
+		// there to handle it.
+		Do(context.Context, ResponseNode, *http.Request) error
+		// Id returns the name of the filter in logs.
+		Id() string
+	}
 
-type Failer interface {
-	Fail() Filter
-}
+	// FilterWrapper is embedded in filters. It implements Filter with the function
+	// given to Handler.
+	FilterWrapper struct {
+		// FilterId is the name of the filter.
+		FilterId string
+		do       func(context.Context, ResponseNode, *http.Request) error
+	}
 
-type ResponseNode interface {
-	Prev() ResponseNode
-	Next() ResponseNode
-	Current() *Response
-	Set(rs *Response) ResponseNode
-	Clone() ResponseNode
-}
+	// ChainerWrapper is embedded in filters that can be followed by another one.
+	ChainerWrapper struct {
+		// Filter is the filter in which the wrapper is embedded.
+		Filter Filter
+		onNext Filter
+	}
 
-type Filter interface {
-	Do(context.Context, ResponseNode, *http.Request) error
-	Id() string
-}
-
-type FilterOptions struct {
-	Timeout time.Duration
-}
-
-type FilterOption func(*FilterOptions)
-
-type FilterWrapper struct {
-	Filter
-	FilterOptions
-	FilterId string
-	do       func(context.Context, ResponseNode, *http.Request) error
-	onFail   Filter
-	onNext   Filter
-}
-
-type responseNode struct {
-	previous ResponseNode
-	next     ResponseNode
-	current  *Response
-}
+	// FailerWrapper is embedded in filters that can fail.
+	FailerWrapper struct {
+		// Filter is the filter in which the wrapper is embedded.
+		Filter Filter
+		onFail Filter
+	}
+)
 
 const (
-	CONTEXT_ERR  ContextKey = "error"
+	// CONTEXT_ERR is the key of the error that led to the current filter.
+	CONTEXT_ERR ContextKey = "error"
+	// CONTEXT_PREV is the key of the filter that failed.
 	CONTEXT_PREV ContextKey = "previous"
+	// CONTEXT_NODE is the key of the latest response at the time of the failure.
+	CONTEXT_NODE ContextKey = "node"
+	// CONTEXT_STATE is the key of the State of a request.
+	CONTEXT_STATE ContextKey = "state"
 )
 
-func DefaultResponseNode(r *Response) ResponseNode {
-	out := new(responseNode)
-	out.current = r
-	return out
-}
-
-func (r *responseNode) Prev() ResponseNode {
-	return r.previous
-}
-
-func (r *responseNode) Next() ResponseNode {
-	return r.next
-}
-
-func (r *responseNode) Current() *Response {
-	return r.current
-}
-
-func (r *responseNode) Set(rs *Response) ResponseNode {
-	r.current = rs
-	r.next = &responseNode{r, nil, nil}
-	return r.next
-}
-
-func (r *responseNode) Clone() ResponseNode {
-	v := *r
-	return &v
-}
-
+// Id returns the name of the filter.
 func (f *FilterWrapper) Id() string {
 	return f.FilterId
 }
 
-func (f *FilterWrapper) OnFail(l Filter) Filter {
-	f.onFail = l
-	return f
-}
-
-func (f *FilterWrapper) OnNext(l Filter) Filter {
-	f.onNext = l
-	return f
-}
-
-func (f *FilterWrapper) Fail() Filter {
-	return f.onFail
-}
-
-func (f *FilterWrapper) Next() Filter {
-	return f.onNext
-}
-
-func (f *FilterWrapper) Do(ctx context.Context, rs ResponseNode, rq *http.Request) error {
-	ctx = context.WithValue(ctx, CONTEXT_PREV, f)
-	return f.do(ctx, rs, rq)
-}
-
-func (f *FilterWrapper) HandleError(ctx context.Context, responseNode ResponseNode, request *http.Request, err error) error {
-	if f.Fail() == nil {
-		return err
-	}
-	ctx = context.WithValue(ctx, CONTEXT_ERR, err)
-	return errors.Join(err, f.Fail().Do(ctx, responseNode, request))
-}
-
-func (f *FilterWrapper) HandleNext(ctx context.Context, responseNode ResponseNode, request *http.Request) error {
-	if f.Next() == nil {
-		return nil
-	}
-	return f.Next().Do(ctx, responseNode, request)
-}
-
+// Handler sets the function that handles requests.
 func (f *FilterWrapper) Handler(fn func(context.Context, ResponseNode, *http.Request) error) {
 	f.do = fn
 }
 
+// Do handles a request.
+func (f *FilterWrapper) Do(ctx context.Context, rs ResponseNode, rq *http.Request) error {
+	return f.do(ctx, rs, rq)
+}
+
+// PreviousFilter returns the filter that failed, or nil.
 func (f *FilterWrapper) PreviousFilter(ctx context.Context) Filter {
-	if filter := ctx.Value(CONTEXT_PREV); filter != nil {
-		return filter.(Filter)
-	}
-	return nil
+	filter, _ := ctx.Value(CONTEXT_PREV).(Filter)
+	return filter
 }
 
+// PreviousError returns the error that led to this filter, or nil.
 func (f *FilterWrapper) PreviousError(ctx context.Context) error {
-	if filter := ctx.Value(CONTEXT_ERR); filter != nil {
-		return filter.(error)
-	}
-	return nil
+	return PreviousError(ctx)
 }
 
-func ToResponse(rs http.Response) (*Response, error) {
-	body, err := io.ReadAll(rs.Body)
-	if err != nil {
-		return nil, err
+// PreviousError returns the error that led to the current filter, or nil.
+func PreviousError(ctx context.Context) error {
+	err, _ := ctx.Value(CONTEXT_ERR).(error)
+	return err
+}
+
+// FailureAt returns the error that led to the current filter if there was no
+// response since then. Otherwise, it returns nil.
+func FailureAt(ctx context.Context, responseNode ResponseNode) error {
+	if node, ok := ctx.Value(CONTEXT_NODE).(ResponseNode); !ok || node != responseNode {
+		return nil
 	}
-	defer rs.Body.Close()
-	out := new(Response)
-	out.StatusCode = rs.StatusCode
-	out.Body = body
-	out.Header = rs.Header.Clone()
-	out.Trailer = rs.Trailer.Clone()
-	return out, nil
+	return PreviousError(ctx)
+}
+
+// IsUnanswered returns whether the client has got no response since the failure that
+// led to the current filter.
+func IsUnanswered(ctx context.Context, responseNode ResponseNode) bool {
+	failed, _ := ctx.Value(CONTEXT_NODE).(ResponseNode)
+	for node := responseNode; node != nil && node != failed; node = node.Prev() {
+		if current := node.Current(); !current.Internal && current.StatusCode != 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// OnFail sets the filter for failure. It returns the filter itself.
+func (f *FailerWrapper) OnFail(l Filter) Filter {
+	f.onFail = l
+	return f.Filter
+}
+
+// Fail returns the filter for failure, or nil.
+func (f *FailerWrapper) Fail() Filter {
+	return f.onFail
+}
+
+// HandleError continues with the filter for failure. Without one, it returns err,
+// and the request is refused.
+func (f *FailerWrapper) HandleError(ctx context.Context, responseNode ResponseNode, request *http.Request, err error) error {
+	StateFrom(ctx).AddFailure(f.Filter.Id(), err)
+	if f.onFail == nil {
+		return err
+	}
+	ctx = context.WithValue(ctx, CONTEXT_ERR, err)
+	ctx = context.WithValue(ctx, CONTEXT_PREV, f.Filter)
+	ctx = context.WithValue(ctx, CONTEXT_NODE, responseNode)
+	return f.onFail.Do(ctx, responseNode, request)
+}
+
+// OnNext sets the filter for success. It returns the filter itself.
+func (f *ChainerWrapper) OnNext(l Filter) Filter {
+	f.onNext = l
+	return f.Filter
+}
+
+// Next returns the filter for success, or nil.
+func (f *ChainerWrapper) Next() Filter {
+	return f.onNext
+}
+
+// HandleNext continues with the filter for success. Without one, the flow is
+// complete.
+func (f *ChainerWrapper) HandleNext(ctx context.Context, responseNode ResponseNode, request *http.Request) error {
+	if f.onNext == nil {
+		return nil
+	}
+	return f.onNext.Do(ctx, responseNode, request)
 }
