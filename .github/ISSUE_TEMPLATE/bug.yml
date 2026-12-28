@@ -1,0 +1,29 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Kontrol and Kubernetes version
+    validations:
+      required: true
+  - type: dropdown
+    id: service
+    attributes:
+      label: Kind of service
+      multiple: true
+      options: [HTTP, NATS, gRPC, WebSockets, Not specific]
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Configuration to reproduce it, without passwords
+      render: yaml

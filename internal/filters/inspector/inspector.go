@@ -12,78 +12,79 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// Package inspector contains the filter that checks a rule.
 package inspector
 
 import (
-	"bytes"
 	"context"
-	"fmt"
-	"io"
 	"net/http"
 
-	"github.com/vedadiyan/exql"
-	"github.com/vedadiyan/exql/lang"
-	_http "github.com/vedadiyan/exql/lib/http"
 	"github.com/vedadiyan/kontrol/internal/pipeline"
+	"github.com/vedadiyan/kontrol/internal/rule"
 )
 
-type options struct {
-	pipeline.FilterOption
+type (
+	// options holds the settings.
+	options struct {
+		status int
+	}
+
+	// Option configures an InspectorFilter.
+	Option func(*options)
+
+	// InspectorFilter continues if its rule is true. It fails if the rule is false or
+	// cannot be evaluated.
+	InspectorFilter struct {
+		pipeline.FilterWrapper
+		pipeline.ChainerWrapper
+		pipeline.FailerWrapper
+		rule    *rule.Rule
+		options options
+	}
+)
+
+// WithStatus sets the status for clients if the failure is not handled. The default
+// is 403.
+func WithStatus(status int) Option {
+	return func(o *options) {
+		o.status = status
+	}
 }
 
-type InspectorFilter struct {
-	pipeline.FilterWrapper
-	pipeline.ChainerWrapper
-	pipeline.FailerWrapper
-	expr    lang.ExprNode
-	options options
-}
-
-type Option func(*options)
-
-func New(id string, query string, opts ...Option) *InspectorFilter {
+// New returns a filter that checks an expression. It returns an error if the
+// expression is invalid.
+func New(id string, query string, opts ...Option) (*InspectorFilter, error) {
+	compiled, err := rule.Compile(query)
+	if err != nil {
+		return nil, err
+	}
 	filter := new(InspectorFilter)
 	filter.FilterId = id
-	expr, err := exql.Parse(query)
-	if err != nil {
-		panic(err)
-	}
-	filter.expr = expr
+	filter.rule = compiled
 	filter.Handler(filter.do)
 	filter.ChainerWrapper.Filter = filter
 	filter.FailerWrapper.Filter = filter
+	filter.options.status = http.StatusForbidden
 
 	for _, opt := range opts {
 		opt(&filter.options)
 	}
 
-	return filter
+	return filter, nil
 }
 
+// do evaluates the rule.
 func (f *InspectorFilter) do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
-	result, err := f.expr.Evaluate(createContext(responseNode, request))
+	ok, err := f.rule.Bool(ctx, responseNode, request)
 	if err != nil {
-		return f.HandleError(ctx, responseNode, request, err)
+		status := f.options.status
+		if bodyStatus, _ := pipeline.StatusOf(err); bodyStatus == http.StatusRequestEntityTooLarge {
+			status = bodyStatus
+		}
+		return f.HandleError(ctx, responseNode, request, pipeline.NewStatusError(status, "%w", err))
 	}
-	boolean, ok := result.(bool)
 	if !ok {
-		return f.HandleError(ctx, responseNode, request, fmt.Errorf("expected boolean but got %T", result))
-	}
-	if !boolean {
-		return f.HandleError(ctx, responseNode, request, fmt.Errorf("inspection did not meet expectation"))
+		return f.HandleError(ctx, responseNode, request, pipeline.NewStatusError(f.options.status, "inspection did not meet expectation: %s", f.rule))
 	}
 	return f.HandleNext(ctx, responseNode, request)
-}
-
-func createContext(response pipeline.ResponseNode, request *http.Request) lang.Context {
-	ctx := exql.NewDefaultContext()
-	currentResponse := response.Current()
-	res := new(http.Response)
-	res.Body = io.NopCloser(bytes.NewBuffer(currentResponse.Body))
-	res.StatusCode = currentResponse.StatusCode
-	res.Header = currentResponse.Header
-	res.Trailer = currentResponse.Trailer
-	ctx.SetVariable("request", _http.New(request))
-	ctx.SetVariable("response", _http.New(res))
-	return ctx
 }

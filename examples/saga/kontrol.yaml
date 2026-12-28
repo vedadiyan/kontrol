@@ -1,0 +1,69 @@
+# An order needs stock, a payment and a shipment. If one of them is not possible, the
+# steps before it are undone.
+store:
+  # What has to be undone is stored here, so that it is not lost if a pod ends.
+  url: nats://nats:4222
+  replicas: 3
+
+routes:
+  - name: orders
+    match: POST /orders
+    flow:
+      - type: http
+        id: auth
+        url: http://auth/check
+
+      - type: vars
+        set:
+          order: "${json.parse(body())}"
+          # The payment and the shipping service can recognize the order by this, also if
+          # they were too slow to return an id.
+          key: "${uuid()}"
+
+      - type: nats
+        id: stock
+        url: nats://nats:4222
+        subject: stock.reserve
+        body: {items: "${vars.order.items}"}
+        vars: {stockToken: "${json.parse(http.body(response)).token}"}
+        rollback:
+          - type: nats
+            url: nats://nats:4222
+            subject: stock.release
+            body: {token: "${vars.stockToken}"}
+
+      - type: http
+        id: payment
+        method: POST
+        url: http://payment/charge
+        body: {card: "${vars.order.card}", items: "${vars.order.items}", key: "${vars.key}"}
+        vars: {paymentId: "${json.parse(http.body(response)).id}"}
+        rollbackUnknown: true
+        rollback:
+          - type: http
+            method: POST
+            url: http://payment/refund
+            body: {key: "${vars.key}"}
+
+      - type: http
+        id: shipping
+        method: POST
+        url: http://shipping/shipments
+        body: {items: "${vars.order.items}", address: "${vars.order.address}", key: "${vars.key}"}
+        # After a timeout, there can be a shipment, so it is cancelled too.
+        rollbackUnknown: true
+        rollback:
+          - type: http
+            method: POST
+            url: http://shipping/shipments/cancel
+            body: {key: "${vars.key}"}
+        onFail:
+          - type: inject
+            status: 409
+            body: {error: the order cannot be shipped}
+
+      - type: inject
+        status: 201
+        body:
+          payment: "${vars.paymentId}"
+          shipment: "${json.parse(http.body(service('shipping'))).id}"

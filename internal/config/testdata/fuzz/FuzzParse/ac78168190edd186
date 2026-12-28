@@ -1,0 +1,2 @@
+go test fuzz v1
+string("flows: {a: []}\nroutes: [{match, flow: [{type: flow, use: a}]}]")
