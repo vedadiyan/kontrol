@@ -37,15 +37,14 @@ type (
 func New(id string, max int64) *BodyLimitFilter {
 	filter := new(BodyLimitFilter)
 	filter.FilterId = id
-	filter.Handler(filter.do)
 	filter.ChainerWrapper.Filter = filter
 	filter.FailerWrapper.Filter = filter
 	filter.max = max
 	return filter
 }
 
-// do checks the length. If it is not known, reading the body fails later.
-func (f *BodyLimitFilter) do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
+// Do checks the length. If it is not known, reading the body fails later.
+func (f *BodyLimitFilter) Do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
 	if err := pipeline.StateFrom(ctx).Body.Limit(f.max); err != nil {
 		return f.HandleError(ctx, responseNode, request, err)
 	}

@@ -36,14 +36,13 @@ type (
 func New(id string) *CompressFilter {
 	filter := new(CompressFilter)
 	filter.FilterId = id
-	filter.Handler(filter.do)
 	filter.ChainerWrapper.Filter = filter
 
 	return filter
 }
 
-// do only sets a mark, because the response is compressed while it is sent.
-func (f *CompressFilter) do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
+// Do only sets a mark, because the response is compressed while it is sent.
+func (f *CompressFilter) Do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
 	pipeline.StateFrom(ctx).Compress = true
 	return f.HandleNext(ctx, responseNode, request)
 }

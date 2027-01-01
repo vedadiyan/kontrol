@@ -57,7 +57,6 @@ func New(id string, wrappedFilter pipeline.Filter, opts ...Option) *BackgroundFi
 	filter := new(BackgroundFilter)
 	filter.FilterId = id
 	filter.wrapped = wrappedFilter
-	filter.Handler(filter.do)
 	filter.ChainerWrapper.Filter = filter
 	filter.options.logger = slog.Default()
 
@@ -68,8 +67,8 @@ func New(id string, wrappedFilter pipeline.Filter, opts ...Option) *BackgroundFi
 	return filter
 }
 
-// do starts the other filter and continues.
-func (f *BackgroundFilter) do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
+// Do starts the other filter and continues.
+func (f *BackgroundFilter) Do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
 	state := pipeline.StateFrom(ctx)
 	detached, err := state.Detach(true)
 	if err != nil {
@@ -105,7 +104,7 @@ func (f *BackgroundFilter) do(ctx context.Context, responseNode pipeline.Respons
 	}
 	if state.Background == nil {
 		go run(context.Background())
-	} else if !state.Background(run) {
+	} else if !state.Background.Run(run) {
 		f.options.logger.WarnContext(ctx, "background flow was left out, too many are running", "filter", f.Id(), "route", state.Route)
 	}
 	return f.HandleNext(ctx, responseNode, request)

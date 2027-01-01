@@ -31,7 +31,7 @@ spec:
           type: RuntimeDefault
       initContainers:
         - name: kontrol
-          image: kontrol:latest
+          image: ghcr.io/vedadiyan/kontrol:v0.0.1
           imagePullPolicy: IfNotPresent
           restartPolicy: Always
           args: ["-config", "/etc/kontrol/kontrol.yaml"]

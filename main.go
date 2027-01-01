@@ -34,6 +34,9 @@ import (
 // defaultPath is where a ConfigMap is usually mounted.
 const defaultPath = "/etc/kontrol/kontrol.yaml"
 
+// version is the version of a release. The build sets it.
+var version string
+
 // main runs the command.
 func main() {
 	os.Exit(run(context.Background(), os.Args[1:], os.Stdout, os.Stderr))
@@ -45,14 +48,14 @@ func run(ctx context.Context, args []string, stdout io.Writer, stderr io.Writer)
 	flags.SetOutput(stderr)
 	path := flags.String("config", defaultPath, "path of the configuration")
 	check := flags.Bool("check", false, "check the configuration and exit")
-	version := flags.Bool("version", false, "print the version and exit")
+	showVersion := flags.Bool("version", false, "print the version and exit")
 	list := flags.Bool("rollbacks", false, "list the rollbacks that were given up and exit")
 	retry := flags.String("retry", "", "try a rollback again that was given up, or \"all\", and exit")
 	if err := flags.Parse(args); err != nil {
 		return 2
 	}
 
-	if *version {
+	if *showVersion {
 		fmt.Fprintln(stdout, buildVersion())
 		return 0
 	}
@@ -87,8 +90,11 @@ func run(ctx context.Context, args []string, stdout io.Writer, stderr io.Writer)
 	return 0
 }
 
-// buildVersion returns the version of the module.
+// buildVersion returns the version of the release, or the one that Go knows.
 func buildVersion() string {
+	if version != "" {
+		return version
+	}
 	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
 		return info.Main.Version
 	}

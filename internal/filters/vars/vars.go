@@ -42,14 +42,13 @@ func New(id string, values map[string]*rule.Value) *VarsFilter {
 	filter := new(VarsFilter)
 	filter.FilterId = id
 	filter.values = values
-	filter.Handler(filter.do)
 	filter.ChainerWrapper.Filter = filter
 	filter.FailerWrapper.Filter = filter
 	return filter
 }
 
-// do sets the variables.
-func (f *VarsFilter) do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
+// Do sets the variables.
+func (f *VarsFilter) Do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
 	out := make(lang.MapValue, len(f.values))
 	for name, value := range f.values {
 		result, err := value.Evaluate(ctx, responseNode, request)

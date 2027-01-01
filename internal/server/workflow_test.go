@@ -45,7 +45,6 @@ import (
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 
 	"github.com/vedadiyan/kontrol/internal/filters/parallel"
-	"github.com/vedadiyan/kontrol/internal/filters/term"
 	"github.com/vedadiyan/kontrol/internal/pipeline"
 )
 
@@ -843,6 +842,12 @@ routes:
 	waitFor(t, func() bool { return strings.Count(h.log.String(), `"rolled back"`) == 3 })
 }
 
+// panicFilter is a filter that panics.
+type panicFilter struct{}
+
+func (panicFilter) Do(context.Context, pipeline.ResponseNode, *http.Request) error { panic("test") }
+func (panicFilter) Id() string                                                     { return "broken" }
+
 // A panic must not end the process, and it is a failure like every other one.
 func TestPanic(t *testing.T) {
 	h := start(t, func(http.ResponseWriter, *http.Request) {}, `
@@ -851,8 +856,7 @@ routes:
   - match: /
     flow: [{type: http, url: $APP, rollback: [{type: log, message: undone}]}, {type: inject}]
 `)
-	broken := term.New()
-	broken.Handler(func(context.Context, pipeline.ResponseNode, *http.Request) error { panic("test") })
+	broken := panicFilter{}
 	cfg, built := build(t, `store: {type: memory}
 routes: [{match: /, flow: [{type: http, url: "`+h.url+`", rollback: [{type: log, message: undone}]}, {type: inject}]}]`, slog.New(slog.NewJSONHandler(h.log, nil)))
 	built.Routes[0].Filter.(interface {

@@ -64,9 +64,7 @@ func (s *Server) recoverAll(current *router) {
 	}
 	for _, id := range ids {
 		state := &pipeline.State{BufferLimit: current.bufferBytes, Journal: s.options.journal}
-		state.Policy = pipeline.RollbackPolicy{Attempts: current.rollback.Attempts, Interval: current.rollback.Interval, Lease: current.rollback.Lease, MaxAge: current.rollback.MaxAge, Done: func(filter string, result pipeline.RollbackResult, err error) {
-			s.rolledBack(state.Route, filter, result, err)
-		}}
+		state.Policy = pipeline.RollbackPolicy{Attempts: current.rollback.Attempts, Interval: current.rollback.Interval, Lease: current.rollback.Lease, MaxAge: current.rollback.MaxAge, Observer: &rollbackReporter{server: s, state: state}}
 		started := s.run(current, func(limit context.Context) {
 			if _, err := state.Recover(limit, id, func(key string) *pipeline.Rollback { return current.built.Rollbacks[key] }); err != nil && limit.Err() == nil {
 				s.options.logger.Error("rollback of another pod cannot be continued", "saga", id, "error", err)

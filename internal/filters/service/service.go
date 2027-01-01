@@ -58,12 +58,11 @@ type (
 		IgnoreUnknown bool
 		// Headers replaces headers for this call.
 		Headers map[string]*rule.Template
-		// FailOn returns whether a status counts as a failure.
-		FailOn func(int) bool
-		// MapStatus returns the status to use instead of the one of the answer, both after a
-		// success and after a failure. It gets 0 if there was no answer, and returns 0 for
-		// the default. It can be nil.
-		MapStatus func(int) int
+		// FailOn decides which statuses count as a failure.
+		FailOn StatusCheck
+		// MapStatus replaces the status of the answer, both after a success and after a
+		// failure. It can be nil.
+		MapStatus StatusMap
 		// Vars are variables that are set after a success.
 		Vars map[string]*rule.Value
 		// Rollback undoes what the service has done. It can be nil.
@@ -74,6 +73,22 @@ type (
 		// Breaker stops calls to a service that is broken. It can be nil.
 		Breaker *Breaker
 	}
+
+	// StatusCheck decides which statuses count as a failure.
+	StatusCheck interface {
+		// IsFailure returns whether a status counts as a failure.
+		IsFailure(status int) bool
+	}
+
+	// StatusMap replaces statuses.
+	StatusMap interface {
+		// Map returns the status to use instead of another one, or 0 for the default. It
+		// gets 0 if there was no answer.
+		Map(status int) int
+	}
+
+	// Successful is the default for FailOn. Everything except 2xx is a failure.
+	Successful struct{}
 
 	// Message is what a service gets.
 	Message struct {
@@ -115,8 +130,8 @@ const unknownContentType = "application/octet-stream"
 // errUnclear is returned if a variable has no value.
 var errUnclear = errors.New("has no value")
 
-// IsFailure is the default for FailOn. Everything except 2xx is a failure.
-func IsFailure(status int) bool {
+// IsFailure returns whether a status is not 2xx.
+func (Successful) IsFailure(status int) bool {
 	return status < 200 || status > 299
 }
 
@@ -126,14 +141,13 @@ func New(id string, caller Caller, options *Options) *ServiceFilter {
 	filter.FilterId = id
 	filter.caller = caller
 	filter.options = options
-	filter.Handler(filter.do)
 	filter.ChainerWrapper.Filter = filter
 	filter.FailerWrapper.Filter = filter
 	return filter
 }
 
-// do calls the service and checks the answer.
-func (f *ServiceFilter) do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
+// Do calls the service and checks the answer.
+func (f *ServiceFilter) Do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
 	message, err := f.message(ctx, responseNode, request)
 	if err == nil {
 		err = f.options.Prepare(ctx, f.Id(), request)
@@ -287,7 +301,7 @@ func (o *Options) Unanswered(ctx context.Context, err error) error {
 		pipeline.StateFrom(ctx).DropRollback(o.Rollback)
 	}
 	if o.MapStatus != nil && status >= http.StatusInternalServerError {
-		if mapped := o.MapStatus(0); mapped != 0 {
+		if mapped := o.MapStatus.Map(0); mapped != 0 {
 			return pipeline.NewStatusError(mapped, "%w", err)
 		}
 	}
@@ -320,14 +334,14 @@ func (o *Options) Finish(ctx context.Context, id string, target string, response
 		}
 	}
 	state.SetService(id, response)
-	if o.FailOn(response.StatusCode) {
+	if o.FailOn.IsFailure(response.StatusCode) {
 		if o.Rollback != nil && o.RollbackUnknown {
 			state.DropRollback(o.Rollback)
 		}
 		return o.newError(target, response.StatusCode)
 	}
 	if o.MapStatus != nil && !protobuf.IsGRPC(response.Header.Get("Content-Type")) {
-		if mapped := o.MapStatus(response.StatusCode); mapped != 0 {
+		if mapped := o.MapStatus.Map(response.StatusCode); mapped != 0 {
 			response.StatusCode = mapped
 			if mapped == http.StatusNoContent || mapped == http.StatusResetContent || mapped == http.StatusNotModified {
 				response.SetBody(nil)
@@ -378,7 +392,7 @@ func (o *Options) newError(target string, statusCode int) error {
 		out.Status, out.Answer = http.StatusBadGateway, false
 	}
 	if o.MapStatus != nil {
-		if mapped := o.MapStatus(statusCode); mapped != 0 {
+		if mapped := o.MapStatus.Map(statusCode); mapped != 0 {
 			out.Status, out.Answer = mapped, mapped == statusCode
 		}
 	}

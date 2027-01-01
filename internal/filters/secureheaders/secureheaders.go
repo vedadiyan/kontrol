@@ -37,7 +37,6 @@ type (
 func New(id string, headers map[string]string) *SecureHeadersFilter {
 	filter := new(SecureHeadersFilter)
 	filter.FilterId = id
-	filter.Handler(filter.do)
 	filter.ChainerWrapper.Filter = filter
 
 	filter.headers = make(map[string]string)
@@ -49,8 +48,8 @@ func New(id string, headers map[string]string) *SecureHeadersFilter {
 	return filter
 }
 
-// do adds the headers to the response.
-func (f *SecureHeadersFilter) do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
+// Do adds the headers to the response.
+func (f *SecureHeadersFilter) Do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
 	state := pipeline.StateFrom(ctx)
 	for name, value := range f.headers {
 		if value != "" {

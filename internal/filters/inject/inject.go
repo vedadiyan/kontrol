@@ -87,7 +87,6 @@ func WithTrailers(trailers http.Header) Option {
 func New(id string, opts ...Option) *InjectFilter {
 	filter := new(InjectFilter)
 	filter.FilterId = id
-	filter.Handler(filter.do)
 	filter.ChainerWrapper.Filter = filter
 
 	for _, opt := range opts {
@@ -97,8 +96,8 @@ func New(id string, opts ...Option) *InjectFilter {
 	return filter
 }
 
-// do adds the response.
-func (f *InjectFilter) do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
+// Do adds the response.
+func (f *InjectFilter) Do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
 	current := responseNode.Current()
 	out := new(pipeline.Response)
 	*out = *current

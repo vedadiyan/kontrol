@@ -61,7 +61,6 @@ func New(id string, query string, opts ...Option) (*InspectorFilter, error) {
 	filter := new(InspectorFilter)
 	filter.FilterId = id
 	filter.rule = compiled
-	filter.Handler(filter.do)
 	filter.ChainerWrapper.Filter = filter
 	filter.FailerWrapper.Filter = filter
 	filter.options.status = http.StatusForbidden
@@ -73,8 +72,8 @@ func New(id string, query string, opts ...Option) (*InspectorFilter, error) {
 	return filter, nil
 }
 
-// do evaluates the rule.
-func (f *InspectorFilter) do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
+// Do evaluates the rule.
+func (f *InspectorFilter) Do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
 	ok, err := f.rule.Bool(ctx, responseNode, request)
 	if err != nil {
 		status := f.options.status

@@ -53,10 +53,30 @@ import (
 	"github.com/vedadiyan/kontrol/internal/filters/vars"
 	"github.com/vedadiyan/kontrol/internal/filters/websocket"
 	"github.com/vedadiyan/kontrol/internal/pipeline"
+	"github.com/vedadiyan/kontrol/internal/protobuf"
 	"github.com/vedadiyan/kontrol/internal/rule"
 )
 
 type (
+	// statuses is a list of statuses.
+	statuses [maxStatus + 1]bool
+
+	// successes has the statuses that are a success. Every other one is a failure.
+	successes struct{ statuses *statuses }
+
+	// failureList has the statuses that are a failure.
+	failureList struct{ statuses *statuses }
+
+	// statusMap has the statuses to use instead of others, for single ones and for
+	// classes such as 5xx.
+	statusMap struct {
+		single [maxStatus + 1]int
+		class  [maxStatus + 1]int
+	}
+
+	// rollbackTypes finds the types of answers for rollbacks.
+	rollbackTypes struct{ registry *protobuf.Registry }
+
 	// flowSettings are the fields of flow.
 	flowSettings struct {
 		// Use is the name of the flow.
@@ -544,7 +564,7 @@ func (b *builder) call(step Step, settings callSettings, forward bool) (*service
 }
 
 // failures returns which statuses are a failure.
-func failures(settings callSettings, forward bool) (func(int) bool, error) {
+func failures(settings callSettings, forward bool) (service.StatusCheck, error) {
 	switch {
 	case settings.FailOn != nil && settings.SucceedOn != nil:
 		{
@@ -556,7 +576,7 @@ func failures(settings callSettings, forward bool) (func(int) bool, error) {
 			if err != nil {
 				return nil, err
 			}
-			return func(status int) bool { return !succeeds(status) }, nil
+			return &successes{statuses: succeeds}, nil
 		}
 	case settings.FailOn != nil || forward:
 		{
@@ -568,12 +588,11 @@ func failures(settings callSettings, forward bool) (func(int) bool, error) {
 			if err != nil {
 				return nil, err
 			}
-			// A status that HTTP does not know is never a success.
-			return func(status int) bool { return status < 100 || status > maxStatus || fails(status) }, nil
+			return &failureList{statuses: fails}, nil
 		}
 	default:
 		{
-			return service.IsFailure, nil
+			return service.Successful{}, nil
 		}
 	}
 }
@@ -598,13 +617,7 @@ func (b *builder) rollback(step Step, flow Flow) (*pipeline.Rollback, error) {
 	b.refs.Add(own)
 
 	out := &pipeline.Rollback{Key: b.route + "/" + step.Id, Flow: built, Body: own.ResponseBody, Services: own.Services, Vars: own.Vars, AllVars: own.AllVars}
-	types := b.built.types
-	out.Message = func(name string) pipeline.Message {
-		if found, err := types.Message(name); err == nil {
-			return found
-		}
-		return nil
-	}
+	out.Types = &rollbackTypes{registry: b.built.types}
 	if b.built.Rollbacks[out.Key] != nil && b.config.Store.IsShared() {
 		return nil, fmt.Errorf("two filters with a rollback have the id %q in this route, but another pod has to find the right one", step.Id)
 	}
@@ -1267,8 +1280,8 @@ func parseURL(name string, text string, schemes ...string) (*url.URL, error) {
 }
 
 // parseStatuses returns whether a status is in a list, such as "404" and "5xx".
-func parseStatuses(name string, texts []string) (func(int) bool, error) {
-	var found [maxStatus + 1]bool
+func parseStatuses(name string, texts []string) (*statuses, error) {
+	found := new(statuses)
 	for _, text := range texts {
 		first, last, err := parseStatus(text)
 		if err != nil {
@@ -1278,7 +1291,7 @@ func parseStatuses(name string, texts []string) (func(int) bool, error) {
 			found[status] = true
 		}
 	}
-	return func(status int) bool { return status >= 0 && status <= maxStatus && found[status] }, nil
+	return found, nil
 }
 
 // maxStatus is the largest status that can be used.
@@ -1300,11 +1313,11 @@ func parseStatus(text string) (int, int, error) {
 // parseStatusMap returns the status to use instead of another one. A single status is
 // preferred to a class, and "none" stands for no answer. The result is nil if the map
 // is empty.
-func parseStatusMap(texts map[string]int, fails func(int) bool) (func(int) int, error) {
+func parseStatusMap(texts map[string]int, fails service.StatusCheck) (service.StatusMap, error) {
 	if len(texts) == 0 {
 		return nil, nil
 	}
-	var single, class [maxStatus + 1]int
+	out := new(statusMap)
 	for text, target := range texts {
 		if target < 200 || target > maxStatus {
 			return nil, fmt.Errorf("mapStatus: %d is not between 200 and %d", target, maxStatus)
@@ -1313,7 +1326,7 @@ func parseStatusMap(texts map[string]int, fails func(int) bool) (func(int) int, 
 			if target < http.StatusBadRequest {
 				return nil, fmt.Errorf("mapStatus: a failure without an answer cannot become %d", target)
 			}
-			single[0] = target
+			out.single[0] = target
 			continue
 		}
 		first, last, err := parseStatus(text)
@@ -1322,24 +1335,52 @@ func parseStatusMap(texts map[string]int, fails func(int) bool) (func(int) int, 
 		}
 		for status := first; status <= last; status++ {
 			if first == last {
-				single[status] = target
+				out.single[status] = target
 			} else {
-				class[status] = target
+				out.class[status] = target
 			}
 		}
 	}
 	// A failure that looks like a success would hide that rollbacks have run.
 	for status := 100; status <= maxStatus; status++ {
-		if target := cmp.Or(single[status], class[status]); target != 0 && target < http.StatusBadRequest && fails(status) {
+		if target := out.Map(status); target != 0 && target < http.StatusBadRequest && fails.IsFailure(status) {
 			return nil, fmt.Errorf("mapStatus: %d is a failure and cannot become %d, add it to succeedOn", status, target)
 		}
 	}
-	return func(status int) int {
-		if status < 0 || status > maxStatus {
-			return 0
-		}
-		return cmp.Or(single[status], class[status])
-	}, nil
+	return out, nil
+}
+
+// has returns whether a status is in the list.
+func (s *statuses) has(status int) bool {
+	return status >= 0 && status <= maxStatus && s[status]
+}
+
+// IsFailure returns whether a status is not in the list.
+func (s *successes) IsFailure(status int) bool {
+	return !s.statuses.has(status)
+}
+
+// IsFailure returns whether a status is in the list, or is one that HTTP does not know.
+// Those are never a success.
+func (f *failureList) IsFailure(status int) bool {
+	return status < 100 || status > maxStatus || f.statuses.has(status)
+}
+
+// Map returns the status to use instead of another one, or 0. A single status is
+// preferred to a class.
+func (m *statusMap) Map(status int) int {
+	if status < 0 || status > maxStatus {
+		return 0
+	}
+	return cmp.Or(m.single[status], m.class[status])
+}
+
+// Message returns the type with a name, or nil.
+func (t *rollbackTypes) Message(name string) pipeline.Message {
+	if found, err := t.registry.Message(name); err == nil {
+		return found
+	}
+	return nil
 }
 
 // checkStatus returns an error if a status cannot be sent to a client.

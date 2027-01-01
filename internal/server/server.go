@@ -35,6 +35,12 @@ import (
 )
 
 type (
+	// signal tells several goroutines that something has happened.
+	signal struct {
+		once sync.Once
+		sent chan struct{}
+	}
+
 	// options holds the settings.
 	options struct {
 		logger  *slog.Logger
@@ -57,8 +63,7 @@ type (
 		mut        sync.Mutex
 		server     *http.Server
 		address    net.Addr
-		done       chan struct{}
-		finish     func()
+		done       *signal
 		err        error
 		background sync.WaitGroup
 		running    chan struct{}
@@ -169,18 +174,26 @@ func (s *Server) Listen(addr string) error {
 	if err != nil {
 		return err
 	}
-	done := make(chan struct{})
-	s.server, s.address, s.done = server, listener.Addr(), done
-	s.finish = sync.OnceFunc(func() { close(done) })
-	go s.serve(server, listener)
+	s.server, s.address, s.done = server, listener.Addr(), newSignal()
+	go s.serve(server, listener, s.done)
 	if s.options.journal != nil {
 		go s.recover()
 	}
 	return nil
 }
 
+// newSignal returns a signal that was not sent yet.
+func newSignal() *signal {
+	return &signal{sent: make(chan struct{})}
+}
+
+// send closes the channel. It can be called several times.
+func (s *signal) send() {
+	s.once.Do(func() { close(s.sent) })
+}
+
 // serve accepts connections until the server stops.
-func (s *Server) serve(server *http.Server, listener net.Listener) {
+func (s *Server) serve(server *http.Server, listener net.Listener, done *signal) {
 	var err error
 	if server.TLSConfig != nil {
 		err = server.ServeTLS(listener, "", "")
@@ -191,7 +204,7 @@ func (s *Server) serve(server *http.Server, listener net.Listener) {
 		s.mut.Lock()
 		s.err = err
 		s.mut.Unlock()
-		s.finish()
+		done.send()
 	}
 }
 
@@ -219,7 +232,7 @@ func (s *Server) ShutdownContext(ctx context.Context) error {
 		return nil
 	}
 	select {
-	case <-done:
+	case <-done.sent:
 		{
 			return nil
 		}
@@ -247,7 +260,7 @@ func (s *Server) ShutdownContext(ctx context.Context) error {
 	if err != nil {
 		err = errors.Join(err, server.Close())
 	}
-	s.finish()
+	done.send()
 	return err
 }
 
@@ -259,7 +272,7 @@ func (s *Server) Wait() error {
 	if done == nil {
 		return nil
 	}
-	<-done
+	<-done.sent
 	s.mut.Lock()
 	defer s.mut.Unlock()
 	return s.err

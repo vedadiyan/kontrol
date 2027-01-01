@@ -56,15 +56,14 @@ type (
 func New(id string, options *Options) *CORSFilter {
 	filter := new(CORSFilter)
 	filter.FilterId = id
-	filter.Handler(filter.do)
 	filter.ChainerWrapper.Filter = filter
 
 	filter.options = options
 	return filter
 }
 
-// do answers a preflight request, or adds the headers to the response.
-func (f *CORSFilter) do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
+// Do answers a preflight request, or adds the headers to the response.
+func (f *CORSFilter) Do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
 	state := pipeline.StateFrom(ctx)
 	if !slices.Contains(f.options.Origins, "*") || f.options.Credentials {
 		state.AddHeader("Vary", "Origin")

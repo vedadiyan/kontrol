@@ -42,7 +42,6 @@ type (
 func New(id string, header string, trust bool) *RequestIDFilter {
 	filter := new(RequestIDFilter)
 	filter.FilterId = id
-	filter.Handler(filter.do)
 	filter.ChainerWrapper.Filter = filter
 
 	filter.header = header
@@ -50,8 +49,8 @@ func New(id string, header string, trust bool) *RequestIDFilter {
 	return filter
 }
 
-// do sets the ID.
-func (f *RequestIDFilter) do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
+// Do sets the ID.
+func (f *RequestIDFilter) Do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
 	id := request.Header.Get(f.header)
 	if !f.trust || !isValid(id) {
 		id = strings.ToLower(rand.Text())

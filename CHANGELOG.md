@@ -4,6 +4,20 @@
 
 ### Added
 
+- Releases contain the program for Linux, macOS and Windows.
+
+### Changed
+
+- The Kubernetes example uses the published image.
+
+### Fixed
+
+- The image and the programs of a release know their version. `-version` printed `(devel)` in the image.
+
+## 0.0.1 - 2026-12-28
+
+### Added
+
 - Configuration in YAML, which is checked at the start and read again after a change.
 - Rules in ExQL, which are checked when the configuration is read.
 - Services over HTTP, NATS, WebSocket and gRPC, which can check requests or be their target.

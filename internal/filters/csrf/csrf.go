@@ -39,7 +39,6 @@ type (
 func New(id string, origins []string) (*CSRFFilter, error) {
 	filter := new(CSRFFilter)
 	filter.FilterId = id
-	filter.Handler(filter.do)
 	filter.ChainerWrapper.Filter = filter
 	filter.FailerWrapper.Filter = filter
 	filter.protection = http.NewCrossOriginProtection()
@@ -51,8 +50,8 @@ func New(id string, origins []string) (*CSRFFilter, error) {
 	return filter, nil
 }
 
-// do checks where the request comes from.
-func (f *CSRFFilter) do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
+// Do checks where the request comes from.
+func (f *CSRFFilter) Do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
 	if err := f.protection.Check(request); err != nil {
 		return f.HandleError(ctx, responseNode, request, pipeline.NewStatusError(http.StatusForbidden, "%w", err))
 	}

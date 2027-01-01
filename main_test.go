@@ -57,3 +57,15 @@ func TestCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildVersion(t *testing.T) {
+	defer func(before string) { version = before }(version)
+	version = "v1.2.3"
+	if got := buildVersion(); got != "v1.2.3" {
+		t.Errorf("got %s", got)
+	}
+	version = ""
+	if got := buildVersion(); got == "" || got == "v1.2.3" {
+		t.Errorf("without a version of the build: got %q", got)
+	}
+}

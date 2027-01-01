@@ -41,7 +41,6 @@ type (
 func New(id string, max int, wait time.Duration) *ConcurrencyFilter {
 	filter := new(ConcurrencyFilter)
 	filter.FilterId = id
-	filter.Handler(filter.do)
 	filter.ChainerWrapper.Filter = filter
 	filter.FailerWrapper.Filter = filter
 	filter.slots = make(chan struct{}, max)
@@ -49,8 +48,8 @@ func New(id string, max int, wait time.Duration) *ConcurrencyFilter {
 	return filter
 }
 
-// do waits for a place, which is free again after the response was sent.
-func (f *ConcurrencyFilter) do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
+// Do waits for a place, which is free again after the response was sent.
+func (f *ConcurrencyFilter) Do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
 	if !f.acquire(ctx) {
 		err := pipeline.NewStatusError(http.StatusServiceUnavailable, "too many requests at the same time")
 		err.Header = http.Header{"Retry-After": {"1"}}

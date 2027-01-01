@@ -41,7 +41,6 @@ type (
 func New(id string, allow []netip.Prefix, deny []netip.Prefix) *IPFilter {
 	filter := new(IPFilter)
 	filter.FilterId = id
-	filter.Handler(filter.do)
 	filter.ChainerWrapper.Filter = filter
 	filter.FailerWrapper.Filter = filter
 	filter.allow = allow
@@ -49,8 +48,8 @@ func New(id string, allow []netip.Prefix, deny []netip.Prefix) *IPFilter {
 	return filter
 }
 
-// do checks the address.
-func (f *IPFilter) do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
+// Do checks the address.
+func (f *IPFilter) Do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
 	text := pipeline.StateFrom(ctx).ClientIP
 	address, err := netip.ParseAddr(text)
 	address = address.Unmap().WithZone("")

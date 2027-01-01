@@ -44,6 +44,12 @@ type (
 		users atomic.Int64
 	}
 
+	// rollbackReporter records the results of the rollbacks of a request.
+	rollbackReporter struct {
+		server *Server
+		state  *pipeline.State
+	}
+
 	// route runs the flow of a route.
 	route struct {
 		router *router
@@ -184,6 +190,16 @@ func isAnswer(err error, response *pipeline.Response) bool {
 	return errors.As(err, &status) && status.Answer && status.Status == response.StatusCode
 }
 
+// Run starts a function in the background. It returns false if too many are running.
+func (rt *router) Run(fn func(context.Context)) bool {
+	return rt.server.run(rt, fn)
+}
+
+// RolledBack records the result of a rollback.
+func (r *rollbackReporter) RolledBack(id string, result pipeline.RollbackResult, err error) {
+	r.server.rolledBack(r.state.Route, id, result, err)
+}
+
 // newState returns what filters know about a request.
 func (rt *router) newState(r *http.Request, route *route) *pipeline.State {
 	out := new(pipeline.State)
@@ -191,10 +207,8 @@ func (rt *router) newState(r *http.Request, route *route) *pipeline.State {
 	out.Message = route.Message
 	out.Body = pipeline.NewBody(r.Body, r.ContentLength, rt.bufferBytes, route.KeepBody)
 	out.BufferLimit = rt.bufferBytes
-	out.Background = func(fn func(context.Context)) bool { return rt.server.run(rt, fn) }
-	out.Policy = pipeline.RollbackPolicy{Attempts: rt.rollback.Attempts, Interval: rt.rollback.Interval, Lease: rt.rollback.Lease, MaxAge: rt.rollback.MaxAge, Done: func(id string, result pipeline.RollbackResult, err error) {
-		rt.server.rolledBack(route.Name, id, result, err)
-	}}
+	out.Background = rt
+	out.Policy = pipeline.RollbackPolicy{Attempts: rt.rollback.Attempts, Interval: rt.rollback.Interval, Lease: rt.rollback.Lease, MaxAge: rt.rollback.MaxAge, Observer: &rollbackReporter{server: rt.server, state: out}}
 	out.Journal = rt.server.options.journal
 	out.Scheme = "http"
 	if r.TLS != nil {

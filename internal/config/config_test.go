@@ -466,7 +466,7 @@ func TestStatuses(t *testing.T) {
 		t.Fatal(err)
 	}
 	for status, want := range map[int]bool{200: false, 404: true, 403: false, 500: true, 599: true, 600: true, 99: true} {
-		if fn(status) != want {
+		if fn.IsFailure(status) != want {
 			t.Errorf("%d: got %t", status, !want)
 		}
 	}
@@ -478,19 +478,19 @@ func TestSucceedOn(t *testing.T) {
 		t.Fatal(err)
 	}
 	for status, want := range map[int]bool{200: false, 299: false, 404: false, 403: true, 302: true, 500: true, 600: true, 0: true, -1: true} {
-		if fails(status) != want {
+		if fails.IsFailure(status) != want {
 			t.Errorf("%d: got %t", status, !want)
 		}
 	}
 }
 
 func TestMapStatus(t *testing.T) {
-	mapped, err := parseStatusMap(map[string]int{"none": 503, "5xx": 502, "500": 418, "401": 403, "2xx": 201, "204": 200}, service.IsFailure)
+	mapped, err := parseStatusMap(map[string]int{"none": 503, "5xx": 502, "500": 418, "401": 403, "2xx": 201, "204": 200}, service.Successful{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for status, want := range map[int]int{200: 201, 204: 200, 0: 503, 500: 418, 501: 502, 401: 403, 404: 0, -1: 0, 700: 0} {
-		if got := mapped(status); got != want {
+		if got := mapped.Map(status); got != want {
 			t.Errorf("%d: got %d, want %d", status, got, want)
 		}
 	}

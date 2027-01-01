@@ -30,6 +30,27 @@ type testFilter struct {
 	FilterWrapper
 	ChainerWrapper
 	FailerWrapper
+	status int
+	err    error
+}
+
+// previousFilter remembers what led to it.
+type previousFilter struct {
+	FilterWrapper
+	previous Filter
+	err      error
+}
+
+func (f *testFilter) Do(ctx context.Context, node ResponseNode, request *http.Request) error {
+	if f.err != nil {
+		return f.HandleError(ctx, node, request, f.err)
+	}
+	return f.HandleNext(ctx, node.Set(&Response{StatusCode: f.status}), request)
+}
+
+func (f *previousFilter) Do(ctx context.Context, _ ResponseNode, _ *http.Request) error {
+	f.previous, f.err = f.PreviousFilter(ctx), f.PreviousError(ctx)
+	return nil
 }
 
 // newFilter returns a filter that adds a response with a status, or fails with err.
@@ -38,12 +59,7 @@ func newFilter(id string, status int, err error) *testFilter {
 	out.FilterId = id
 	out.ChainerWrapper.Filter = out
 	out.FailerWrapper.Filter = out
-	out.Handler(func(ctx context.Context, node ResponseNode, request *http.Request) error {
-		if err != nil {
-			return out.HandleError(ctx, node, request, err)
-		}
-		return out.HandleNext(ctx, node.Set(&Response{StatusCode: status}), request)
-	})
+	out.status, out.err = status, err
 	return out
 }
 
@@ -70,19 +86,13 @@ func TestFlow(t *testing.T) {
 	if err := failing.Do(ctx, root, request); !errors.Is(err, failure) {
 		t.Fatalf("not handled: %v", err)
 	}
-	var previous Filter
-	var previousErr error
-	handler := newFilter("handler", 0, nil)
-	handler.Handler(func(ctx context.Context, _ ResponseNode, _ *http.Request) error {
-		previous, previousErr = handler.PreviousFilter(ctx), handler.PreviousError(ctx)
-		return nil
-	})
+	handler := new(previousFilter)
 	failing.OnFail(handler)
 	if err := failing.Do(ctx, root, request); err != nil {
 		t.Fatalf("handled: %v", err)
 	}
-	if previous != Filter(failing) || previousErr != failure || failing.Fail() != Filter(handler) || first.Next().Id() != "second" {
-		t.Fatalf("previous = %v, %v", previous, previousErr)
+	if handler.previous != Filter(failing) || handler.err != failure || failing.Fail() != Filter(handler) || first.Next().Id() != "second" {
+		t.Fatalf("previous = %v, %v", handler.previous, handler.err)
 	}
 	if got := state.Failures(); len(got) != 2 || got[0].Filter != "failing" || got[0].Err != failure {
 		t.Fatalf("failures = %v", got)

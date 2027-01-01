@@ -36,13 +36,12 @@ type (
 func New(id string) *RollbackFilter {
 	filter := new(RollbackFilter)
 	filter.FilterId = id
-	filter.Handler(filter.do)
 	filter.ChainerWrapper.Filter = filter
 	return filter
 }
 
-// do starts the rollbacks.
-func (f *RollbackFilter) do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
+// Do starts the rollbacks.
+func (f *RollbackFilter) Do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
 	pipeline.StateFrom(ctx).RollBack(ctx)
 	return f.HandleNext(ctx, responseNode, request)
 }

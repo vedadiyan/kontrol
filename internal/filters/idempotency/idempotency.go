@@ -78,7 +78,6 @@ const (
 func New(id string, values store.Values, options *Options) *IdempotencyFilter {
 	filter := new(IdempotencyFilter)
 	filter.FilterId = id
-	filter.Handler(filter.do)
 	filter.ChainerWrapper.Filter = filter
 	filter.FailerWrapper.Filter = filter
 	filter.values = values
@@ -86,8 +85,8 @@ func New(id string, values store.Values, options *Options) *IdempotencyFilter {
 	return filter
 }
 
-// do looks for an earlier request with the same key.
-func (f *IdempotencyFilter) do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
+// Do looks for an earlier request with the same key.
+func (f *IdempotencyFilter) Do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
 	header := request.Header.Values(f.options.Header)
 	if len(header) == 0 && !f.options.Required {
 		return f.HandleNext(ctx, responseNode, request)

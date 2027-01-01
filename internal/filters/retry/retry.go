@@ -72,7 +72,6 @@ func New(id string, interval time.Duration, max int, opts ...Option) *RetryFilte
 	filter.interval = interval
 	filter.max = max
 	filter.options.methods = DefaultMethods
-	filter.Handler(filter.do)
 	filter.FailerWrapper.Filter = filter
 
 	for _, opt := range opts {
@@ -82,8 +81,8 @@ func New(id string, interval time.Duration, max int, opts ...Option) *RetryFilte
 	return filter
 }
 
-// do waits and runs the failed filter again.
-func (f *RetryFilter) do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
+// Do waits and runs the failed filter again.
+func (f *RetryFilter) Do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
 	previous, cause := f.PreviousFilter(ctx), f.PreviousError(ctx)
 	if previous == nil {
 		return f.HandleError(ctx, responseNode, request, fmt.Errorf("there is no failed filter"))

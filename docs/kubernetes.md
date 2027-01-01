@@ -2,7 +2,6 @@
 
 The files in [examples/kubernetes](../examples/kubernetes) run Kontrol next to an application:
 
-    docker build -t kontrol:latest .
     kubectl apply -k examples/kubernetes
 
 ## How requests get to Kontrol

@@ -40,15 +40,14 @@ type (
 func New(id string, timeout time.Duration) *TimeoutFilter {
 	filter := new(TimeoutFilter)
 	filter.FilterId = id
-	filter.Handler(filter.do)
 	filter.ChainerWrapper.Filter = filter
 	filter.FailerWrapper.Filter = filter
 	filter.timeout = timeout
 	return filter
 }
 
-// do runs the rest of the flow with a limit.
-func (f *TimeoutFilter) do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
+// Do runs the rest of the flow with a limit.
+func (f *TimeoutFilter) Do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
 	limited, cancel := context.WithCancel(ctx)
 	// The body of the response may still be received.
 	pipeline.StateFrom(ctx).Defer(cancel)

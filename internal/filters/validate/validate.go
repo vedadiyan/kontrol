@@ -54,7 +54,6 @@ func New(id string, schema any) (*ValidateFilter, error) {
 	}
 	filter := new(ValidateFilter)
 	filter.FilterId = id
-	filter.Handler(filter.do)
 	filter.ChainerWrapper.Filter = filter
 	filter.FailerWrapper.Filter = filter
 	filter.schema = compiled
@@ -66,8 +65,8 @@ func (noLoader) Load(url string) (any, error) {
 	return nil, fmt.Errorf("%s: other schemas are not supported", url)
 }
 
-// do checks the body.
-func (f *ValidateFilter) do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
+// Do checks the body.
+func (f *ValidateFilter) Do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
 	if err := f.check(ctx, request); err != nil {
 		return f.HandleError(ctx, responseNode, request, err)
 	}

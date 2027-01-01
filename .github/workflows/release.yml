@@ -1,8 +1,13 @@
 name: release
 
 on:
-  push:
-    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version, such as v0.0.2 or v0.0.2-alpha.1
+        required: true
+
+run-name: release ${{ inputs.version }}
 
 permissions:
   contents: read
@@ -14,12 +19,24 @@ jobs:
   release:
     needs: test
     runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ inputs.version }}
     permissions:
       contents: write
       id-token: write
       attestations: write
       packages: write
     steps:
+      - name: Version
+        run: |
+          if ! grep -qxE 'v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?' <<< "$VERSION"; then
+            echo "::error::$VERSION is not a version such as v0.0.2"
+            exit 1
+          fi
+          if git ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "refs/tags/$VERSION"; then
+            echo "::error::$VERSION exists already"
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -31,8 +48,19 @@ jobs:
       - name: Build
         run: |
           mkdir dist
-          git archive --format=tar.gz --prefix="kontrol-$GITHUB_REF_NAME/" -o "dist/kontrol-$GITHUB_REF_NAME.tar.gz" HEAD
-          go run github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@v1.12.0 mod -licenses -json -output "dist/kontrol-$GITHUB_REF_NAME.cdx.json" .
+          for target in {linux,darwin,windows}/{amd64,arm64}; do
+            os="${target%/*}" arch="${target#*/}"
+            dir="$(mktemp -d)"
+            cp LICENSE "$dir"
+            if [ "$os" = windows ]; then
+              CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="-s -w -X main.version=$VERSION" -o "$dir/kontrol.exe" .
+              (cd "$dir" && zip -q "$GITHUB_WORKSPACE/dist/kontrol_${os}_$arch.zip" kontrol.exe LICENSE)
+            else
+              CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build -trimpath -ldflags="-s -w -X main.version=$VERSION" -o "$dir/kontrol" .
+              tar -C "$dir" -czf "dist/kontrol_${os}_$arch.tar.gz" kontrol LICENSE
+            fi
+          done
+          go run github.com/CycloneDX/cyclonedx-gomod/cmd/cyclonedx-gomod@v1.12.0 mod -licenses -json -output dist/kontrol.cdx.json .
           cd dist && sha256sum -- * > checksums.txt
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -43,11 +71,11 @@ jobs:
         run: |
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker buildx create --use
-          docker buildx build --platform linux/amd64,linux/arm64 --provenance=true --sbom=true --push -t "ghcr.io/${GITHUB_REPOSITORY,,}:$GITHUB_REF_NAME" .
+          docker buildx build --platform linux/amd64,linux/arm64 --provenance=true --sbom=true --build-arg VERSION="$VERSION" --push -t "ghcr.io/${GITHUB_REPOSITORY,,}:$VERSION" .
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           flags=()
-          case "$GITHUB_REF_NAME" in *-*) flags+=(--prerelease) ;; esac
-          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes "${flags[@]}"
+          case "$VERSION" in *-*) flags+=(--prerelease) ;; esac
+          gh release create "$VERSION" dist/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "$VERSION" --generate-notes "${flags[@]}"

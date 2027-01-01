@@ -45,15 +45,14 @@ func New(id string, body bool, flows ...pipeline.Filter) *ParallelFilter {
 	filter.FilterId = id
 	filter.body = body
 	filter.flows = flows
-	filter.Handler(filter.do)
 	filter.ChainerWrapper.Filter = filter
 	filter.FailerWrapper.Filter = filter
 	return filter
 }
 
-// do runs the flows. It does not stop the others after a failure, because it would
+// Do runs the flows. It does not stop the others after a failure, because it would
 // then not be known what their services have done.
-func (f *ParallelFilter) do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
+func (f *ParallelFilter) Do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
 	if f.body {
 		if _, err := pipeline.StateFrom(ctx).Body.Buffer(); err != nil {
 			return f.HandleError(ctx, responseNode, request, err)

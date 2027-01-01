@@ -182,8 +182,8 @@ func (r recordResponse) response(rollback *Rollback) *Response {
 		header = make(http.Header)
 	}
 	out := &Response{StatusCode: r.Status, Header: header, Body: r.Body, ContentLength: int64(len(r.Body)), Internal: true}
-	if r.Message != "" && rollback != nil && rollback.Message != nil {
-		out.Message = rollback.Message(r.Message)
+	if r.Message != "" && rollback != nil && rollback.Types != nil {
+		out.Message = rollback.Types.Message(r.Message)
 	}
 	return out
 }

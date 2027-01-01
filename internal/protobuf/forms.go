@@ -25,11 +25,31 @@ import (
 	"github.com/vedadiyan/exql/lang"
 )
 
-// form is the form in JSON of a message that is not an object with its fields.
-type form struct {
-	read  func(r *reader, m *Message, in map[string]any) (lang.Value, error)
-	parse func(p *parser, m *Message, value any) (map[string]any, error)
-}
+type (
+	// form is the form in JSON of a message that is not an object with its fields.
+	form interface {
+		// read returns the value in JSON for the fields of a message.
+		read(r *reader, m *Message, in map[string]any) (lang.Value, error)
+		// parse returns the fields of a message for a value in JSON.
+		parse(p *parser, m *Message, value any) (map[string]any, error)
+	}
+
+	// anyForm is the form of Any, a message together with its type.
+	anyForm struct{}
+	// timestampForm is the form of Timestamp, a time such as 2026-01-02T03:04:05Z.
+	timestampForm struct{}
+	// durationForm is the form of Duration, a number of seconds such as 1.5s.
+	durationForm struct{}
+	// fieldMaskForm is the form of FieldMask, names of fields with a comma between them.
+	fieldMaskForm struct{}
+	// emptyForm is the form of Empty, an object without fields.
+	emptyForm struct{}
+	// valueForm is the form of Value, which can have every type of JSON.
+	valueForm struct{}
+	// onlyForm is the form of a message that stands for the value of its only field,
+	// whose name it is.
+	onlyForm string
+)
 
 const (
 	// anyValue is the message that can have every value of JSON.
@@ -53,67 +73,52 @@ const (
 )
 
 // forms has the special forms that protobuf defines for JSON.
-var forms map[string]*form
+var forms = map[string]form{
+	"google.protobuf.Any":         anyForm{},
+	"google.protobuf.Timestamp":   timestampForm{},
+	"google.protobuf.Duration":    durationForm{},
+	"google.protobuf.FieldMask":   fieldMaskForm{},
+	emptyMessage:                  emptyForm{},
+	"google.protobuf.Struct":      onlyForm("fields"),
+	"google.protobuf.ListValue":   onlyForm("values"),
+	anyValue:                      valueForm{},
+	"google.protobuf.DoubleValue": onlyForm("value"),
+	"google.protobuf.FloatValue":  onlyForm("value"),
+	"google.protobuf.Int64Value":  onlyForm("value"),
+	"google.protobuf.UInt64Value": onlyForm("value"),
+	"google.protobuf.Int32Value":  onlyForm("value"),
+	"google.protobuf.UInt32Value": onlyForm("value"),
+	"google.protobuf.BoolValue":   onlyForm("value"),
+	"google.protobuf.StringValue": onlyForm("value"),
+	"google.protobuf.BytesValue":  onlyForm("value"),
+}
 
-// init sets the forms. They use each other, so they cannot be set directly.
-func init() {
-	wrapper := &form{read: readWrapper, parse: parseWrapper}
-	forms = map[string]*form{
-		"google.protobuf.Any":         {read: readAny, parse: parseAny},
-		"google.protobuf.Timestamp":   {read: readTimestamp, parse: parseTimestamp},
-		"google.protobuf.Duration":    {read: readDuration, parse: parseDuration},
-		"google.protobuf.FieldMask":   {read: readFieldMask, parse: parseFieldMask},
-		emptyMessage:                  {read: readEmpty, parse: (*parser).fields},
-		"google.protobuf.Struct":      {read: readOnly("fields"), parse: parseOnly("fields")},
-		"google.protobuf.ListValue":   {read: readOnly("values"), parse: parseOnly("values")},
-		anyValue:                      {read: readValue, parse: parseValue},
-		"google.protobuf.DoubleValue": wrapper,
-		"google.protobuf.FloatValue":  wrapper,
-		"google.protobuf.Int64Value":  wrapper,
-		"google.protobuf.UInt64Value": wrapper,
-		"google.protobuf.Int32Value":  wrapper,
-		"google.protobuf.UInt32Value": wrapper,
-		"google.protobuf.BoolValue":   wrapper,
-		"google.protobuf.StringValue": wrapper,
-		"google.protobuf.BytesValue":  wrapper,
+// read returns a message as the value of its only field.
+func (o onlyForm) read(r *reader, m *Message, in map[string]any) (lang.Value, error) {
+	return r.field(m.names[string(o)], in[string(o)])
+}
+
+// parse returns a message whose only field has the value.
+func (o onlyForm) parse(p *parser, m *Message, value any) (map[string]any, error) {
+	out, err := p.field(m.names[string(o)], value)
+	if err != nil {
+		return nil, err
 	}
+	return map[string]any{string(o): out}, nil
 }
 
-// readOnly returns a message as the value of its only field.
-func readOnly(name string) func(*reader, *Message, map[string]any) (lang.Value, error) {
-	return func(r *reader, m *Message, in map[string]any) (lang.Value, error) {
-		return r.field(m.names[name], in[name])
-	}
-}
-
-// parseOnly returns a message whose only field has the value.
-func parseOnly(name string) func(*parser, *Message, any) (map[string]any, error) {
-	return func(p *parser, m *Message, value any) (map[string]any, error) {
-		out, err := p.field(m.names[name], value)
-		if err != nil {
-			return nil, err
-		}
-		return map[string]any{name: out}, nil
-	}
-}
-
-// readWrapper returns the value in a wrapper such as StringValue.
-func readWrapper(r *reader, m *Message, in map[string]any) (lang.Value, error) {
-	return readOnly("value")(r, m, in)
-}
-
-// parseWrapper returns a wrapper with the value.
-func parseWrapper(p *parser, m *Message, value any) (map[string]any, error) {
-	return parseOnly("value")(p, m, value)
-}
-
-// readEmpty returns an object without fields.
-func readEmpty(*reader, *Message, map[string]any) (lang.Value, error) {
+// read returns an object without fields.
+func (emptyForm) read(*reader, *Message, map[string]any) (lang.Value, error) {
 	return lang.MapValue{}, nil
 }
 
-// readTimestamp returns a time such as 2026-01-02T03:04:05Z.
-func readTimestamp(_ *reader, _ *Message, in map[string]any) (lang.Value, error) {
+// parse returns no fields. Unknown ones are errors, as for other messages.
+func (emptyForm) parse(p *parser, m *Message, value any) (map[string]any, error) {
+	return p.fields(m, value)
+}
+
+// read returns a time such as 2026-01-02T03:04:05Z.
+func (timestampForm) read(_ *reader, _ *Message, in map[string]any) (lang.Value, error) {
 	seconds, _ := in["seconds"].(int64)
 	nanos, _ := in["nanos"].(int64)
 	if seconds < firstSecond || seconds > lastSecond || nanos < 0 || nanos >= int64(time.Second) {
@@ -122,8 +127,8 @@ func readTimestamp(_ *reader, _ *Message, in map[string]any) (lang.Value, error)
 	return lang.StringValue(time.Unix(seconds, 0).UTC().Format("2006-01-02T15:04:05") + fraction(nanos) + "Z"), nil
 }
 
-// parseTimestamp returns a time.
-func parseTimestamp(_ *parser, _ *Message, value any) (map[string]any, error) {
+// parse returns a time.
+func (timestampForm) parse(_ *parser, _ *Message, value any) (map[string]any, error) {
 	text, ok := value.(string)
 	if !ok {
 		return nil, unexpected("a time", value)
@@ -139,8 +144,8 @@ func parseTimestamp(_ *parser, _ *Message, value any) (map[string]any, error) {
 	return newSeconds(at.Unix(), int64(at.Nanosecond())), nil
 }
 
-// readDuration returns a number of seconds such as 1.5s.
-func readDuration(_ *reader, _ *Message, in map[string]any) (lang.Value, error) {
+// read returns a number of seconds such as 1.5s.
+func (durationForm) read(_ *reader, _ *Message, in map[string]any) (lang.Value, error) {
 	seconds, _ := in["seconds"].(int64)
 	nanos, _ := in["nanos"].(int64)
 	if seconds < -maxDuration || seconds > maxDuration || nanos <= -int64(time.Second) || nanos >= int64(time.Second) || seconds > 0 && nanos < 0 || seconds < 0 && nanos > 0 {
@@ -153,8 +158,8 @@ func readDuration(_ *reader, _ *Message, in map[string]any) (lang.Value, error) 
 	return lang.StringValue(sign + strconv.FormatInt(seconds, 10) + fraction(nanos) + "s"), nil
 }
 
-// parseDuration returns a duration.
-func parseDuration(_ *parser, _ *Message, value any) (map[string]any, error) {
+// parse returns a duration.
+func (durationForm) parse(_ *parser, _ *Message, value any) (map[string]any, error) {
 	text, ok := value.(string)
 	if !ok {
 		return nil, unexpected("a duration", value)
@@ -198,8 +203,8 @@ func fraction(nanos int64) string {
 	return strings.TrimSuffix(strings.TrimSuffix(out, "000"), "000")
 }
 
-// readFieldMask returns the names of fields with a comma between them.
-func readFieldMask(_ *reader, _ *Message, in map[string]any) (lang.Value, error) {
+// read returns the names of fields with a comma between them.
+func (fieldMaskForm) read(_ *reader, _ *Message, in map[string]any) (lang.Value, error) {
 	paths, _ := in["paths"].([]any)
 	out := make([]string, len(paths))
 	for i := range paths {
@@ -212,8 +217,8 @@ func readFieldMask(_ *reader, _ *Message, in map[string]any) (lang.Value, error)
 	return lang.StringValue(strings.Join(out, ",")), nil
 }
 
-// parseFieldMask returns names of fields.
-func parseFieldMask(_ *parser, _ *Message, value any) (map[string]any, error) {
+// parse returns names of fields.
+func (fieldMaskForm) parse(_ *parser, _ *Message, value any) (map[string]any, error) {
 	text, ok := value.(string)
 	if !ok {
 		return nil, unexpected("names of fields", value)
@@ -277,8 +282,8 @@ func toSnake(text string) string {
 	return string(out)
 }
 
-// readValue returns the value in a Value, which can have every type of JSON.
-func readValue(r *reader, m *Message, in map[string]any) (lang.Value, error) {
+// read returns the value in a Value, which can have every type of JSON.
+func (valueForm) read(r *reader, m *Message, in map[string]any) (lang.Value, error) {
 	if len(in) > 1 {
 		return nil, errors.New("a Value has more than one value")
 	}
@@ -291,8 +296,8 @@ func readValue(r *reader, m *Message, in map[string]any) (lang.Value, error) {
 	return nil, nil
 }
 
-// parseValue returns a Value with a value of JSON.
-func parseValue(p *parser, m *Message, value any) (map[string]any, error) {
+// parse returns a Value with a value of JSON.
+func (valueForm) parse(p *parser, m *Message, value any) (map[string]any, error) {
 	name := "numberValue"
 	switch value.(type) {
 	case nil:
@@ -316,7 +321,7 @@ func parseValue(p *parser, m *Message, value any) (map[string]any, error) {
 			name = "listValue"
 		}
 	}
-	return parseOnly(name)(p, m, value)
+	return onlyForm(name).parse(p, m, value)
 }
 
 // typeOf returns the message for the type of an Any.
@@ -328,8 +333,8 @@ func typeOf(m *Message, address string) (*Message, error) {
 	return out, err
 }
 
-// readAny returns a message together with its type.
-func readAny(r *reader, m *Message, in map[string]any) (lang.Value, error) {
+// read returns a message together with its type.
+func (anyForm) read(r *reader, m *Message, in map[string]any) (lang.Value, error) {
 	address, _ := in["typeUrl"].(string)
 	data, _ := in["value"].([]byte)
 	if address == "" {
@@ -362,8 +367,8 @@ func readAny(r *reader, m *Message, in map[string]any) (lang.Value, error) {
 	return out, nil
 }
 
-// parseAny returns a message together with its type.
-func parseAny(p *parser, m *Message, value any) (map[string]any, error) {
+// parse returns a message together with its type.
+func (anyForm) parse(p *parser, m *Message, value any) (map[string]any, error) {
 	in, ok := value.(map[string]any)
 	if !ok {
 		return nil, unexpected("an object", value)

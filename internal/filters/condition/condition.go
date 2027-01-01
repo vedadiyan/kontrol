@@ -42,12 +42,11 @@ func New(id string, rule *rule.Rule, then pipeline.Filter, otherwise pipeline.Fi
 	filter.rule = rule
 	filter.then = then
 	filter.otherwise = otherwise
-	filter.Handler(filter.do)
 	return filter
 }
 
-// do evaluates the rule.
-func (f *ConditionFilter) do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
+// Do evaluates the rule.
+func (f *ConditionFilter) Do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
 	ok, err := f.rule.Bool(ctx, responseNode, request)
 	switch {
 	case err != nil:

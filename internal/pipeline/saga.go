@@ -42,9 +42,20 @@ type (
 		Vars []string
 		// AllVars is set if the flow can use every variable.
 		AllVars bool
-		// Message returns the type with a name, for a pod that takes over. It can return
-		// nil.
-		Message func(name string) Message
+		// Types finds the types of answers, for a pod that takes over. It can be nil.
+		Types Types
+	}
+
+	// Types finds types by their names.
+	Types interface {
+		// Message returns the type with a name, or nil.
+		Message(name string) Message
+	}
+
+	// RollbackObserver gets the results of rollbacks.
+	RollbackObserver interface {
+		// RolledBack is called with the result of every rollback.
+		RolledBack(id string, result RollbackResult, err error)
 	}
 
 	// RollbackPolicy describes how services are rolled back.
@@ -58,8 +69,8 @@ type (
 		Lease time.Duration
 		// MaxAge is the time after which a rollback is given up.
 		MaxAge time.Duration
-		// Done is called with the result of every rollback. It can be nil.
-		Done func(id string, result RollbackResult, err error)
+		// Observer gets the result of every rollback. It can be nil.
+		Observer RollbackObserver
 	}
 
 	// RollbackResult says how a rollback has ended.
@@ -350,7 +361,7 @@ func (s *State) RollBack(ctx context.Context) {
 		detached.undo(ctx, current)
 	}
 	// A rollback must not be left out, so it runs here if nothing else can run it.
-	if s.Background == nil || !s.Background(run) {
+	if s.Background == nil || !s.Background.Run(run) {
 		run(context.Background())
 	}
 }
@@ -425,8 +436,8 @@ func (s *State) finish(ctx context.Context, current *saga, last error) {
 
 // done reports a result.
 func (s *State) done(id string, result RollbackResult, err error) {
-	if s.Policy.Done != nil {
-		s.Policy.Done(id, result, err)
+	if s.Policy.Observer != nil {
+		s.Policy.Observer.RolledBack(id, result, err)
 	}
 }
 

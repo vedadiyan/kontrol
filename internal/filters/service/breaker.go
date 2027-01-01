@@ -29,7 +29,6 @@ type (
 	Breaker struct {
 		failures int
 		pause    time.Duration
-		now      func() time.Time
 
 		mut     sync.Mutex
 		failed  int
@@ -41,7 +40,7 @@ type (
 // NewBreaker returns a breaker that stops calls for the given time after the given
 // number of failures.
 func NewBreaker(failures int, pause time.Duration) *Breaker {
-	return &Breaker{failures: failures, pause: pause, now: time.Now}
+	return &Breaker{failures: failures, pause: pause}
 }
 
 // Allow returns an error if the service must not be called now. Otherwise, Report or
@@ -52,7 +51,7 @@ func (b *Breaker) Allow() error {
 	if b.failed < b.failures {
 		return nil
 	}
-	left := b.until.Sub(b.now())
+	left := time.Until(b.until)
 	if left <= 0 && !b.probing {
 		b.probing = true
 		return nil
@@ -73,7 +72,7 @@ func (b *Breaker) Report(success bool) {
 	}
 	b.failed++
 	if b.failed >= b.failures {
-		b.until = b.now().Add(b.pause)
+		b.until = time.Now().Add(b.pause)
 	}
 }
 

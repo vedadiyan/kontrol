@@ -47,9 +47,8 @@ type (
 		Client lang.MapValue
 		// Forwarded holds the X-Forwarded headers for other services.
 		Forwarded http.Header
-		// Background runs a function that may take longer than the request. It returns
-		// false if too many of them are running.
-		Background func(func(context.Context)) bool
+		// Background runs functions that may take longer than the request. It can be nil.
+		Background Runner
 		// Policy describes how services are rolled back.
 		Policy RollbackPolicy
 		// Journal stores rollbacks outside of this process. It can be nil.
@@ -69,6 +68,12 @@ type (
 		finally  []func(*Response)
 		closers  []func()
 		failures []Failure
+	}
+
+	// Runner runs functions in the background.
+	Runner interface {
+		// Run starts a function. It returns false if too many of them are running.
+		Run(fn func(context.Context)) bool
 	}
 
 	// Message converts bodies of one protobuf type.

@@ -109,14 +109,13 @@ func New(id string, request *Request, response *Response) *TransformFilter {
 	filter.FilterId = id
 	filter.request = request
 	filter.response = response
-	filter.Handler(filter.do)
 	filter.ChainerWrapper.Filter = filter
 	filter.FailerWrapper.Filter = filter
 	return filter
 }
 
-// do computes and applies the changes.
-func (f *TransformFilter) do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
+// Do computes and applies the changes.
+func (f *TransformFilter) Do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
 	var out changes
 	err := f.prepareRequest(ctx, &out, responseNode, request)
 	if err == nil {

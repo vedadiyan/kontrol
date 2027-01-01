@@ -44,7 +44,9 @@ routes:
         url: http://127.0.0.1:3000
 ```
 
-    go run github.com/vedadiyan/kontrol@latest -config kontrol.yaml
+    kontrol -config kontrol.yaml
+
+Download the program for Linux, macOS or Windows from the [releases](https://github.com/vedadiyan/kontrol/releases), or use the image `ghcr.io/vedadiyan/kontrol:v0.0.1`.
 
 Requests are received on port 8080, and probes and metrics on port 9901. `kontrol -config kontrol.yaml -check` only checks the file.
 

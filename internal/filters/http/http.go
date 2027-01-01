@@ -104,11 +104,10 @@ func New(id string, targetURL *url.URL, opts ...Option) *HTTPFilter {
 	filter := new(HTTPFilter)
 	filter.FilterId = id
 	filter.targetURL = targetURL
-	filter.Handler(filter.do)
 	filter.ChainerWrapper.Filter = filter
 	filter.FailerWrapper.Filter = filter
 	filter.options.transport = http.DefaultTransport
-	filter.options.FailOn = service.IsFailure
+	filter.options.FailOn = service.Successful{}
 
 	for _, opt := range opts {
 		opt(&filter.options)
@@ -117,8 +116,8 @@ func New(id string, targetURL *url.URL, opts ...Option) *HTTPFilter {
 	return filter
 }
 
-// do sends the request and checks the answer.
-func (f *HTTPFilter) do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
+// Do sends the request and checks the answer.
+func (f *HTTPFilter) Do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
 	if err := f.options.Prepare(ctx, f.Id(), request); err != nil {
 		return f.HandleError(ctx, responseNode, request, err)
 	}

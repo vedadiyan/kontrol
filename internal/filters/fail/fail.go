@@ -39,7 +39,6 @@ var ErrNoFailure = errors.New("there is no failure")
 func New() *Fail {
 	out := new(Fail)
 	out.FilterId = "fail"
-	out.Handler(out.do)
 	return out
 }
 
@@ -51,8 +50,8 @@ func NewUnanswered() *Fail {
 	return out
 }
 
-// do returns the error.
-func (f *Fail) do(ctx context.Context, responseNode pipeline.ResponseNode, _ *http.Request) error {
+// Do returns the error.
+func (f *Fail) Do(ctx context.Context, responseNode pipeline.ResponseNode, _ *http.Request) error {
 	if f.unanswered && !pipeline.IsUnanswered(ctx, responseNode) {
 		return nil
 	}

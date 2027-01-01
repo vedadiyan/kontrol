@@ -48,12 +48,11 @@ type (
 		Id() string
 	}
 
-	// FilterWrapper is embedded in filters. It implements Filter with the function
-	// given to Handler.
+	// FilterWrapper is embedded in filters. It has the name of the filter, and finds out
+	// what led to it.
 	FilterWrapper struct {
 		// FilterId is the name of the filter.
 		FilterId string
-		do       func(context.Context, ResponseNode, *http.Request) error
 	}
 
 	// ChainerWrapper is embedded in filters that can be followed by another one.
@@ -85,16 +84,6 @@ const (
 // Id returns the name of the filter.
 func (f *FilterWrapper) Id() string {
 	return f.FilterId
-}
-
-// Handler sets the function that handles requests.
-func (f *FilterWrapper) Handler(fn func(context.Context, ResponseNode, *http.Request) error) {
-	f.do = fn
-}
-
-// Do handles a request.
-func (f *FilterWrapper) Do(ctx context.Context, rs ResponseNode, rq *http.Request) error {
-	return f.do(ctx, rs, rq)
 }
 
 // PreviousFilter returns the filter that failed, or nil.

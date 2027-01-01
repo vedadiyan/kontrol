@@ -33,11 +33,10 @@ type (
 func New() *Term {
 	out := new(Term)
 	out.FilterId = "term"
-	out.Handler(out.do)
 	return out
 }
 
-// do ends the flow.
-func (h *Term) do(ctx context.Context, rs pipeline.ResponseNode, rq *http.Request) error {
+// Do ends the flow.
+func (h *Term) Do(ctx context.Context, rs pipeline.ResponseNode, rq *http.Request) error {
 	return nil
 }

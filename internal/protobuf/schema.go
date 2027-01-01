@@ -41,7 +41,7 @@ type (
 		// names leads from the name in JSON and the one in the .proto file to a field.
 		names map[string]*field
 		// form is the special form in JSON, or nil.
-		form *form
+		form form
 	}
 
 	// field is a field of a message.

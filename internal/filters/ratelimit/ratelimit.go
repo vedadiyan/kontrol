@@ -36,10 +36,19 @@ type (
 	options struct {
 		burst   int
 		maxKeys int
-		now     func() time.Time
+		clock   Clock
 		values  store.Values
 		logger  *slog.Logger
 	}
+
+	// Clock tells the time.
+	Clock interface {
+		// Now returns the current time.
+		Now() time.Time
+	}
+
+	// systemClock is the clock of the system.
+	systemClock struct{}
 
 	// Option configures a RateLimitFilter.
 	Option func(*options)
@@ -90,11 +99,16 @@ func WithMaxKeys(maxKeys int) Option {
 	}
 }
 
-// WithClock sets the function that returns the time.
-func WithClock(now func() time.Time) Option {
+// WithClock sets the clock. The default is the one of the system.
+func WithClock(clock Clock) Option {
 	return func(o *options) {
-		o.now = now
+		o.clock = clock
 	}
+}
+
+// Now returns the current time.
+func (systemClock) Now() time.Time {
+	return time.Now()
 }
 
 // WithValues counts the requests of all pods together, in fixed intervals. If the store
@@ -118,8 +132,7 @@ func New(id string, key *rule.Template, requests int, per time.Duration, opts ..
 	filter.buckets = make(map[string]*bucket)
 	filter.options.burst = requests
 	filter.options.maxKeys = DefaultMaxKeys
-	filter.options.now = time.Now
-	filter.Handler(filter.do)
+	filter.options.clock = systemClock{}
 	filter.ChainerWrapper.Filter = filter
 	filter.FailerWrapper.Filter = filter
 
@@ -130,8 +143,8 @@ func New(id string, key *rule.Template, requests int, per time.Duration, opts ..
 	return filter
 }
 
-// do accepts or refuses a request.
-func (f *RateLimitFilter) do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
+// Do accepts or refuses a request.
+func (f *RateLimitFilter) Do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
 	key, err := f.key.Execute(ctx, responseNode, request)
 	if err != nil {
 		return f.HandleError(ctx, responseNode, request, err)
@@ -150,7 +163,7 @@ func (f *RateLimitFilter) count(ctx context.Context, key string) time.Duration {
 	if f.options.values == nil {
 		return f.take(key)
 	}
-	now := f.options.now()
+	now := f.options.clock.Now()
 	start := now.Truncate(f.per)
 	limited, cancel := context.WithTimeout(ctx, storeTimeout)
 	defer cancel()
@@ -170,7 +183,7 @@ func (f *RateLimitFilter) count(ctx context.Context, key string) time.Duration {
 // take uses one request of a key. If there is none left, it returns the time until
 // the next one.
 func (f *RateLimitFilter) take(key string) time.Duration {
-	now := f.options.now()
+	now := f.options.clock.Now()
 	burst := float64(f.options.burst)
 
 	f.mut.Lock()

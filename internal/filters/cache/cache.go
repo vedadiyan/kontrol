@@ -53,9 +53,10 @@ type (
 		pipeline.FilterWrapper
 		pipeline.ChainerWrapper
 		pipeline.FailerWrapper
-		key     *rule.Template
-		cache   Cache
-		options options
+		cacheType CacheType
+		key       *rule.Template
+		cache     Cache
+		options   options
 	}
 )
 
@@ -86,20 +87,10 @@ func New(id string, cacheType CacheType, key *rule.Template, cache Cache, opts .
 	filter.key = key
 	filter.cache = cache
 	filter.options.ttl = DefaultTTL
-	switch cacheType {
-	case CACHE_GET:
-		{
-			filter.Handler(filter.get)
-		}
-	case CACHE_SET:
-		{
-			filter.Handler(filter.set)
-		}
-	default:
-		{
-			panic("unexpected cache type value")
-		}
+	if cacheType != CACHE_GET && cacheType != CACHE_SET {
+		panic("unexpected cache type value")
 	}
+	filter.cacheType = cacheType
 	filter.ChainerWrapper.Filter = filter
 	filter.FailerWrapper.Filter = filter
 
@@ -108,6 +99,14 @@ func New(id string, cacheType CacheType, key *rule.Template, cache Cache, opts .
 	}
 
 	return filter
+}
+
+// Do reads or stores a response.
+func (f *CacheFilter) Do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
+	if f.cacheType == CACHE_GET {
+		return f.get(ctx, responseNode, request)
+	}
+	return f.set(ctx, responseNode, request)
 }
 
 // get adds a stored response to the chain.

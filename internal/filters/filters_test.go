@@ -37,7 +37,6 @@ import (
 	"github.com/vedadiyan/kontrol/internal/filters/ratelimit"
 	"github.com/vedadiyan/kontrol/internal/filters/retry"
 	"github.com/vedadiyan/kontrol/internal/filters/service"
-	"github.com/vedadiyan/kontrol/internal/filters/term"
 	"github.com/vedadiyan/kontrol/internal/pipeline"
 	"github.com/vedadiyan/kontrol/internal/rule"
 )
@@ -57,6 +56,24 @@ func template(t *testing.T, text string) *rule.Template {
 	return out
 }
 
+type (
+	// clock tells the time in a variable.
+	clock struct{ now *time.Time }
+
+	// noFailure accepts every status.
+	noFailure struct{}
+
+	// filterFunc is a filter that runs a function.
+	filterFunc func() error
+)
+
+func (c clock) Now() time.Time { return *c.now }
+
+func (noFailure) IsFailure(int) bool { return false }
+
+func (f filterFunc) Do(context.Context, pipeline.ResponseNode, *http.Request) error { return f() }
+func (f filterFunc) Id() string                                                     { return "test" }
+
 // do runs a filter with a new request.
 func do(filter pipeline.Filter, headers ...string) (*pipeline.State, *http.Request, error) {
 	request := httptest.NewRequest("GET", "/path?a=1", nil)
@@ -69,7 +86,7 @@ func do(filter pipeline.Filter, headers ...string) (*pipeline.State, *http.Reque
 
 func TestRateLimit(t *testing.T) {
 	now := time.Unix(0, 0)
-	filter := ratelimit.New("rate", template(t, "${header('X-User')}"), 2, time.Second, ratelimit.WithBurst(3), ratelimit.WithMaxKeys(2), ratelimit.WithClock(func() time.Time { return now }))
+	filter := ratelimit.New("rate", template(t, "${header('X-User')}"), 2, time.Second, ratelimit.WithBurst(3), ratelimit.WithMaxKeys(2), ratelimit.WithClock(clock{&now}))
 	accepted := func(user string, n int) int {
 		out := 0
 		for range n {
@@ -227,8 +244,7 @@ func TestLog(t *testing.T) {
 
 func TestBackgroundPanic(t *testing.T) {
 	done := make(chan struct{})
-	filter := new(term.Term)
-	filter.Handler(func(context.Context, pipeline.ResponseNode, *http.Request) error {
+	filter := filterFunc(func() error {
 		defer close(done)
 		panic("test")
 	})
@@ -239,8 +255,7 @@ func TestBackgroundPanic(t *testing.T) {
 
 	// The flow still runs if the body does not fit in memory.
 	seen := make(chan struct{})
-	filter = new(term.Term)
-	filter.Handler(func(context.Context, pipeline.ResponseNode, *http.Request) error {
+	filter = filterFunc(func() error {
 		close(seen)
 		return nil
 	})
@@ -266,8 +281,7 @@ func TestHTTPOptions(t *testing.T) {
 	}))
 	defer backend.Close()
 	target, _ := url.Parse(backend.URL + "/check?b=2")
-	failOn := func(int) bool { return false }
-	if _, _, err := do(_http.New("http", target, _http.WithOptions(service.Options{Method: "POST", FailOn: failOn, Timeout: time.Minute}), _http.WithPreserveHost())); err != nil {
+	if _, _, err := do(_http.New("http", target, _http.WithOptions(service.Options{Method: "POST", FailOn: noFailure{}, Timeout: time.Minute}), _http.WithPreserveHost())); err != nil {
 		t.Fatal(err)
 	}
 	if got.Method != "POST" || got.Host != "example.com" || got.RequestURI != "/check?b=2" || got.Header.Get("X-Forwarded-Uri") != "/path?a=1" || got.UserAgent() != "" {

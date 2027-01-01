@@ -62,7 +62,6 @@ func New(id string, message *rule.Template, opts ...Option) *LogFilter {
 	filter := new(LogFilter)
 	filter.FilterId = id
 	filter.message = message
-	filter.Handler(filter.do)
 	filter.ChainerWrapper.Filter = filter
 	filter.options.logger = slog.Default()
 
@@ -73,8 +72,8 @@ func New(id string, message *rule.Template, opts ...Option) *LogFilter {
 	return filter
 }
 
-// do writes the entry.
-func (f *LogFilter) do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
+// Do writes the entry.
+func (f *LogFilter) Do(ctx context.Context, responseNode pipeline.ResponseNode, request *http.Request) error {
 	if f.options.logger.Enabled(ctx, f.options.level) {
 		attributes := []any{"filter", f.Id(), "route", pipeline.StateFrom(ctx).Route}
 		message, err := f.message.Execute(ctx, responseNode, request)
